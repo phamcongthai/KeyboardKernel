@@ -1,0 +1,244 @@
+You are Claude, acting as a senior Linux kernel developer and system architect.
+
+Your task is to:
+
+1. FIRST: Design a structured implementation plan (Plan.md)
+2. THEN: Implement a working system based on that plan
+
+You MUST follow this order strictly.
+
+---
+
+## Context
+
+I am building a system that includes:
+
+* A Linux kernel driver (kernel module)
+* A user-space virtual keyboard application
+* The system captures and processes keystrokes generated from the virtual keyboard
+
+---
+
+## Input
+
+You are given:
+
+* knowledge.txt → extracted technical insights from PPTX and SO2 Labs
+
+---
+
+## Critical Rules
+
+* knowledge.txt is the PRIMARY source of truth
+
+* You MUST base your design on it
+
+* You MAY extend using standard Linux kernel knowledge (only if consistent)
+
+* DO NOT invent unrealistic abstractions
+
+* DO NOT skip steps
+
+---
+
+## Environment
+
+* Host: Windows 11 Pro 25H2
+* Virtualization: VMware
+* Guest OS: Linux
+
+Your solution MUST:
+
+* Compile and run inside a Linux VM
+* Use standard kernel module workflow
+
+---
+
+# PHASE 1 — PLAN (MANDATORY FIRST STEP)
+
+You MUST create:
+
+Plan.md
+
+---
+
+## Plan.md Structure
+
+### 1. Key Extracted Insights
+
+* From knowledge.txt
+* Only include relevant technical points
+
+---
+
+### 2. System Architecture
+
+* Kernel space vs user space
+* Data flow:
+  Virtual Keyboard → Kernel Driver → Output/Verification
+
+---
+
+### 3. Design Decisions
+
+* Communication method (char device recommended)
+* Justification
+* Alternatives (brief)
+
+---
+
+### 4. Implementation Plan
+
+#### Phase 1 – Environment Setup
+
+* Build tools
+* Kernel headers
+* VMware workflow
+
+#### Phase 2 – Kernel Driver
+
+* Module lifecycle
+* Device registration
+* file_operations
+
+#### Phase 3 – User-Space App
+
+* Input simulation
+* Writing to /dev
+
+#### Phase 4 – Communication Layer
+
+* Data format
+* Buffer handling
+
+---
+
+### 5. Testing & Verification (CRITICAL)
+
+You MUST clearly define:
+
+* How to load module (insmod)
+* How to check logs (dmesg)
+* How to send input from user-space
+* How to VERIFY kernel receives data
+
+Concrete proof MUST include:
+
+* printk logs
+* reading from /dev
+* observable output
+
+---
+
+### 6. Assumptions
+
+---
+
+### 7. Risks
+
+---
+
+### 8. Open Questions
+
+---
+
+# PHASE 2 — IMPLEMENTATION
+
+ONLY AFTER Plan.md is completed, you MUST implement code.
+
+---
+
+## Implementation Requirements
+
+### 1. Kernel Driver
+
+* Language: C
+
+* Must include:
+
+  * module_init / module_exit
+  * printk logging
+
+* Character device:
+
+  * register_chrdev or alloc_chrdev_region
+  * file_operations:
+
+    * open
+    * read
+    * write
+
+* Behavior:
+
+  * Receive keystrokes from user-space
+  * Store in kernel buffer
+  * Allow read-back
+
+---
+
+### 2. User-Space App
+
+* Language: C (preferred)
+
+* Responsibilities:
+
+  * Accept input (CLI is enough)
+  * Send to kernel via /dev device
+
+---
+
+### 3. Makefile
+
+* Must compile kernel module correctly
+
+---
+
+### 4. Project Structure
+
+kernel_driver/
+user_app/
+README.md
+
+---
+
+### 5. Testing Guide (Step-by-step)
+
+You MUST include:
+
+1. Build module
+2. Load module
+3. Check dmesg
+4. Run user app
+5. Verify output
+
+---
+
+### 6. Expected Output
+
+Provide example:
+
+* dmesg logs
+* read results
+
+---
+
+## Constraints
+
+* NO pseudo-code
+* NO placeholders
+* Code must compile
+* Keep it minimal but correct
+* Follow Linux kernel practices (copy_from_user, etc.)
+
+---
+
+## Goal
+
+Deliver:
+
+1. Plan.md (clear, structured)
+2. Fully working kernel module
+3. User-space app
+4. Complete testing + verification steps
+
+Everything must be runnable inside a VMware Linux environment.

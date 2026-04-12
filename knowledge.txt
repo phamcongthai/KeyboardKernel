@@ -1,0 +1,589 @@
+
+
+--- FILE: Chapter03-04_CharacterDrv_Using.pptx ---
+
+Error reading Chapter03-04_CharacterDrv_Using.pptx: Package not found at 'e:\KeyboardKernal\Chapter03-04_CharacterDrv_Using.pptx'
+
+
+--- FILE: Chapter03_CharacterDrv.pptx ---
+
+PHÁT TRIỂN TRÌNH ĐIỀU KHIỂN CHO THIẾT BỊ TRUYỀN DỮ LIỆU DẠNG KÝ TỰ
+
+
+BAN CƠ YẾU CHÍNH PHỦ
+HỌC VIỆN KỸ THUẬT MẬT MÃ
+Ngành: Công nghệ thông tin
+Chuyên ngành: Kỹ thuật phần mềm nhúng và di động
+Mã số: 52.48.02.01
+Nội dung
+Khái niệm và mô hình hoạt động
+Device file (device node)
+Số hiệu file thiết bị (Major và minor number)
+Cấu trúc của character driver
+Cấu trúc dữ liệu quan trọng
+Đăng ký thiết bị
+Cài đặt các thao tác cơ bản
+Ví dụ minh họa
+Khái niệm và mô hình hoạt động
+Khái niệm
+Thiết bị truyền dữ liệu dạng ký tự: là thiết hướng byte, sử dụng đơn vị truyền nhỏ nhất là byte
+Phần lớn driver thiết bị là driver hướng byte
+Ví dụ: serial drivers, audio drivers, video drivers, camera drivers
+Hoạt động: qua 4 bước
+1.    Application (ứng dụng)
+2.    Character device file (CDF - File thiết bị)
+3.    Character device driver (Driver thiết bị)
+4.    Character device (Thiết bị)
+
+Khái niệm và mô hình hoạt động
+Mô hình hoạt động
+Khái niệm và mô hình hoạt động
+Chú ý:
+Các thực thể trong mô hình có thể tồn tại một cách độc lập trên 1 hệ thống mà không cần sự tham gia của các thực thể khác
+Các kết nối giữa chúng cần được thực hiên một cách tường minh
+Một ứng dụng kết nối đến file thiết bị bằng cách gọi một hàm mở file thiết bị đó
+Các file thiết bị liên kết đến driver của nó bằng thao tác đăng ký được thực hiện trong driver
+Một driver được kết nối đến một thiết bị thông qua các thao tác mức thấp với thiết bị phần cứng đặc trưng
+
+File thiết bị không phải là thiết bị thực sự, nó chỉ là một thực thể nắm giữ thiết bị thực sự
+Khái niệm và mô hình hoạt động
+
+Số hiệu file thiết bị
+Việc kết nối giữa ứng dụng và file thiết bị được thực hiện thông qua tên file thiết bị
+Tuy nhiên, kết nối giữa file thiết bị và device driver được thực hiện dựa trên số hiệu của file thiết bị chứ không thông qua tên file
+Điều này cho phép 
+các ứng dụng ở không gian người dùng có thể sử dụng bất kỳ tên file thiết bị nào
+không gian nhân có thể sử dụng các kết nối thông qua số hiệu thông thường giữa file thiết bị và driver
+Các số hiệu file thiết bị này thường được biết đến như là một cặp số <major, minor>
+Số hiệu file thiết bị
+Từ phiên bản 2.6, nhiều driver có thể sử dụng cùng số hiệu major nhưng số hiệu minor khác nhau.
+Có thể sử dụng câu lệnh như sau để liệt kê các file thiết bị kiểu character trên hệ thống:
+		$ ls -l /dev/ | grep "^c"
+
+Cấu trúc của character driver
+Phần OS specific gồm các nhóm hàm sau:
+Hàm khởi tạo. Hàm này chịu trách nhiệm:
+Yêu cầu kernel cấp phát device number (major + minor)
+Yêu cầu kernel tạo device file.
+Yêu cầu kernel cấp phát bộ nhớ cho các cấu trúc dữ liệu của driver và khởi tạo chúng 
+Yêu cầu khởi tạo thiết bị vật lý.
+Đăng ký các hàm entry point với kernel (syscall -> os specific -> device specific)
+Đăng ký hàm xử lý ngắt.
+Hàm kết thúc. Hàm này làm ngược lại những gì hàm khởi tạo đã làm.
+Các hàm entry point: Ví dụ open(), release(), read(), write(), ioctl(), mmap()…
+
+Cấu trúc của character driver
+Phần device specific gồm các nhóm hàm sau:
+Nhóm các hàm khởi tạo/giải phóng thiết bị.
+Nhóm các hàm đọc/ghi vào các thanh ghi của thiết bị.
+Đọc/ghi các thanh ghi dữ liệu.
+Lấy thông tin từ các thanh ghi trạng thái.
+Thiết lập lệnh cho các thanh ghi điều khiển.
+Nhóm các hàm xử lý ngắt.
+
+Cấu trúc dữ liệu quan trọng
+Hầu hết các hoạt động trình điều khiển dạng ký tự cơ bản liên quan đến ba cấu trúc dữ liệu nhân quan trọng là file_opeations, file và inode
+Cấu trúc file_operations
+Là cách trình điều khiển ký tự thiết lập kết nối
+Được định nghĩa trong <linux/fs.h> là một tập hợp các con trỏ hàm
+Mỗi lần mở, tệp tin được liên kết với tập hợp hàm riêng của nó (bằng cách bao gồm một trường với lời gọi f_op mà trỏ tới cấu trúc file_operations)
+Các hoạt động chủ yếu phụ trách thực hiện các lời gọi hệ thống như read, write, v.v. 
+Cấu trúc dữ liệu quan trọng
+Minh họa cấu trúc
+Cấu trúc dữ liệu quan trọng
+Cấu trúc file_operations
+Cấu trúc này gồm các nguyên mẫu hàm
+Được sử dụng như một khuôn mẫu chung
+Khi xây dựng một driver dạng ký tự, cần khai báo một thể hiện cụ thể của cấu trúc và định nghĩa các hàm trong cấu trúc
+Ví dụ: driver dạng ký tự đơn giản scull
+struct file_operations tenCauTrucDriverThucTe = {      .owner = THIS_MODULE,      .llseek = scull_llseek,      .read = scull_read,      .write = scull_write,      .ioctl = scull_ioctl,      .open = scull_open,      .release = scull_release,};
+
+
+Cấu trúc dữ liệu quan trọng
+Cấu trúc file
+được định nghĩa trong <linux/fs.h> 
+đại diện cho file đang mở (nó không dành riêng cho trình điều khiển thiết bị, mọi tệp tin đang mở trong hệ thống đều có một cấu trúc file trong không gian nhân)
+Các trường quan trọng nhất của cấu trúc file
+mode_t f_mode;
+loff_t f_pos;
+unsigned int f_flags;
+struct file_operations *f_op;
+void *private_data;
+struct dentry *f_dentry;
+
+Cấu trúc dữ liệu quan trọng
+Cấu trúc inode
+Cấu trúc inode được dùng bên trong nhân để thể hiện các tệp tin
+Cấu trúc inode chứa nhiều thông tin về tệp tin
+Có thể có nhiều cấu trúc tệp tin đại diện cho nhiều mô tả mở trên một tệp tin, nhưng chúng đều trỏ tới  một cấu trúc inode duy nhất
+Hai trường của cấu trúc này được quan tâm để viết mã trình điều khiển
+dev_t i_rdev: inode đại diện cho tệp tin thiết bị, trường này chứa số hiệu thiết bị thực tế.
+struct cdev *i_cdev: struct cdev là cấu trúc của nhân đại diện cho thiết bị ký tự
+Khung chương trình của driver dạng kt - File vchar_driver.c
+
+Các thao tác với file thiết bị
+Tất cả những lời gọi hệ thống (hay thao tác file) đối với một file thông thường đều có thể áp dụng cho file thiết bị
+Trong user space, hầu hết mọi thứ đều là một file
+Điều khác biệt nằm ở tầng nhân hệ điều hành, trong đó hệ thống file ảo (VFS) sẽ giải mã các loại file và diễn giải các thao tác file truyền đến driver thiết bị tương ứng đối với file thiết bị
+Để VFS truyền các thao tác trên file thiết bị vào driver, nó phải được thông báo về các thao tác đó
+Việc làm này chính là đăng ký các thao tác file với VFS được thực hiện trong mã nguồn driver
+
+Đăng ký thiết bị
+Bước 1: 
+Tạo ra biến cấu trúc struct file_operations pugs_fops và điền vào cấu trúc này các thao tác xử lý muốn dùng đối với file thiết bị đang viết driver, các thao tác thông thường như my_open, my_close, my_read, my_write, … 
+Khởi tạo một cấu trúc thiết bị kiểu character bằng cách khai báo biến cấu trúc struct cdev c_dev và gọi hàm cdev_init().
+Bước 2: 
+Điều khiển cấu trúc này đến hệ thống file ảo VFS bằng cách gọi hàm cdev_add()
+Các hàm cdev_init() và cdev_add() được khai báo trong <linux/cdev.h>
+Ví dụ minh họa
+Phân tích code trong file CodeMinhHoa_CharDriver_PhanTich_Chapter3.docx
+
+Biên dịch driver trên và nạp vào nhân theo các bước:
+1.   Viết Makefile và chạy make để biên dịch driver tạo ra file .ko.
+2.    Nạp driver vào nhân hệ thống sử dụng lệnh insmod.
+3.    Liệt kê danh sách các module đã nạp sử dụng lệnh lsmod.
+4.    Xem thông tin số hiệu major và module đã nạp sử dụng lệnh cat /proc/devices.
+5.    Xem thông tin về driver đã nạp bằng cách dùng lệnh dmesg
+6.    Gỡ bỏ driver sử dụng lệnh rmmod
+
+Ví dụ minh họa
+Tạo makefile tương ứng
+Ví dụ minh họa
+Kết quả
+HỎI - ĐÁP
+
+
+
+--- FILE: Chapter07_Driver-Block.pptx ---
+
+Error reading Chapter07_Driver-Block.pptx: Package not found at 'e:\KeyboardKernal\Chapter07_Driver-Block.pptx'
+
+
+--- FILE: Chapter08_QLBoNho.pptx ---
+
+Error reading Chapter08_QLBoNho.pptx: Package not found at 'e:\KeyboardKernal\Chapter08_QLBoNho.pptx'
+
+
+--- FILE: Chapter09_Driver-NetworkCard.pptx ---
+
+PHÁT TRIỂN TRÌNH ĐIỀU KHIỂN THIẾT BỊ MẠNG
+
+
+BAN CƠ YẾU CHÍNH PHỦ
+HỌC VIỆN KỸ THUẬT MẬT MÃ
+Ngành: Công nghệ thông tin
+Chuyên ngành: Kỹ thuật phần mềm nhúng và di động
+Mã số: 52.48.02.01
+Nội dung
+Giao diện mạng (Network Interface)
+Kết nối đến nhân HĐH
+Cấu trúc net_device
+Mở, đóng kết nối
+Cấu trúc sk_buff
+Phân giải địa chỉ MAC
+
+Network Stack 
+
+Network Stack 
+Socket layer triển khai BSD socket thông qua system call
+Intermediate protocol drivers, ví dụ ip, udp và tcp packet filters. 
+Media Access Control (MAC) layer cung cấp quyền truy cập vào các network interface cards (NIC) và bản thân NIC API
+
+Network Stack 
+
+Network Stack
+
+Network interface
+Vai trò của network interface trong hệ thống tương tự như thiết bị khối
+Một thiết bị khối đăng ký các đĩa và phương thức của nó với nhân, sau đó "truyền" và "nhận" các khối theo yêu cầu
+Tương tự, giao diện mạng phải tự đăng ký trong các cấu trúc dữ liệu nhân cụ thể để được gọi khi các gói tin được trao đổi với thế giới bên ngoài 
+Network Driver
+Sử dụng packet thay vì request 
+
+Ổ đĩa có một file đại diện trong /dev 
+
+Network có tập file_operations riêng
+
+network có không gian tên miền riêng
+Minh họa host và giao diện tương ứng 
+
+Gán địa chỉ IP 
+Để tránh phải làm việc với nhiều số, chúng ta gán các tên đến các số IP tương ứng, bao gồm:
+snullnet0 là mạng kết nối với giao diện sn0 và snullnet1 là mạng kết nối với giao diện sn1. Địa chỉ của các mạng này chỉ khác nhau ở bit có trọng số thấp nhất của byte thứ 3. Các mạng này phải có 24 bit địa chỉ mặt nạ mạng.
+local0 là địa chỉ IP gán cho giao diện sn0, địa chỉ này thuộc mạng snullnet0. Địa chỉ kết hợp với giao diện sn1 là local1. local0 và local1 phải khác nhau ở bit trọng số thấp nhất của byte thứ 3 và byte 4 (địa chỉ host).
+remote0 là một host trong mạng snullnet0 và byte 4 của nó phải giống với byte 4 của local1. Bất kỳ gói tin nào gửi đến remote0 cũng đến local1 sau khi địa chỉ mạng đã được sửa đổi bởi mã giao diện. Host remote1 thuộc mạng snullnet1 và byte 4 của nó giống byte 4 của local0 
+Minh họa host và giao diện tương ứng 
+Ví dụ dưới đây là một số giá trị hợp lệ của số mạng. Sau khi đưa các dòng này vào /etc/networks ta có thể gọi các mạng bằng tên.
+snullnet0       192.168.0.0
+snullnet1       192.168.1.0
+Trong mỗi mạng trên, các số host hợp lệ được đặt trong /etc/hosts và được minh họa như sau:
+192.168.0.1   local0
+192.168.0.2   remote0
+192.168.1.2   local1
+192.168.1.1   remote1
+
+Truyền tải dữ liệu vật lý của các gói tin 
+Theo như truyền tải dữ liệu thì các giao diện snull thuộc về lớp Ethernet
+snull mô phỏng Ethernet vì phần lớn các mạng hiện có, ít nhất là các phân đoạn mà máy trạm kết nối đến, đều dựa trên công nghệ Ethernet
+Nhân cũng cung cấp một số thao tác hỗ trợ tổng quát cho các thiết bị Ethernet và không có lý do gì để không sử dụng nó
+Kết nối đến nhân HĐH
+Đăng ký thiết bị 
+Khởi tạo thiết bị
+Gỡ bỏ mô-đun  
+
+Đăng ký thiết bị
+Mỗi giao diện được mô tả bởi một mục cấu trúc net_device, được định nghĩa trong <linux / netdevice.h>. Trình điều khiển snull giữ con trỏ đến cấu trúc (cho sn0 và sn1) trong một mảng đơn giản:
+struct net_device *snull_devs[2];
+Cấu trúc net_device, giống như nhiều cấu trúc hạt nhân khác, chứa một kobject và được tính số tham chiếu và xuất qua sysfs. Cũng như các cấu trúc khác, nó phải được cấp phát động. 
+Hàm trong nhân được cung cấp để thực hiện việc cấp phát này là alloc_netdev:
+struct net_device *alloc_netdev(int sizeof_priv, 
+const char *name,
+void (*setup)(struct net_device *));
+Đăng ký thiết bị
+Trong đó, sizeof_priv là kích thước vùng dữ liệu riêng của trình điều khiển
+Với các thiết bị mạng, vùng này được cấp phát cùng với cấu trúc  net_device
+name là tên của giao diện mạng và setup là con trỏ đến hàm khởi tạo để thiết lập phần còn lạo của cấu trúc net_device
+Snull cấp phát hai cấu trúc thiết bị của nó như sau:
+snull_devs[0] = alloc_netdev(sizeof(struct snull_priv), "sn%d", snull_init);
+snull_devs[1] = alloc_netdev(sizeof(struct snull_priv), "sn%d", snull_init);
+if (snull_devs[0] =  = NULL || snull_devs[1] =  = NULL)
+    goto out;
+Khởi tạo thiết bị
+Trường priv trong struct net_device
+
+Chứa các thông tin private đối với thiết bị, ví dụ: 
+
+Khởi tạo thiết bị
+Việc khởi tạo này phải được hoàn thành trước khi gọi register_netdev
+Cấu trúc net_device lớn và phức tạp nhưng nhân đã xử lý một số mặc định cho Ethernet thông qua hàm ether_setup (được gọi bởi alloc_etherdev)
+Vì snull sử dụng alloc_netdev, nên nó có hàm khởi tạo riêng. 
+Khởi tạo thiết bị
+Vì snull sử dụng alloc_netdev, nên nó có hàm khởi tạo riêng. Cốt lõi của hàm này (snull_init) được cài đặt như sau:
+ether_setup(dev); /* assign some of the fields */
+dev->open            = snull_open;
+dev->stop            = snull_release;
+dev->set_config      = snull_config;
+dev->hard_start_xmit = snull_tx;
+dev->do_ioctl        = snull_ioctl;
+dev->get_stats       = snull_stats;
+dev->rebuild_header  = snull_rebuild_header;
+dev->hard_header     = snull_header;
+dev->tx_timeout      = snull_tx_timeout;
+dev->watchdog_timeo = timeout;
+/* keep the default flags, just add NOARP */
+dev->flags           |= IFF_NOARP;
+dev->features        |= NETIF_F_NO_CSUM;
+dev->hard_header_cache = NULL;      /* Disable caching */
+
+Gỡ bỏ mô-đun 
+hủy đăng ký các giao diện,thực hiện các công việc dọn dẹp tài nguyên nội nếu yêu cầu và giải phóng cấu trúc net_device:
+
+void snull_cleanup(void)
+{
+    int i;
+    for (i = 0; i < 2;  i++) {
+        if (snull_devs[i]) {
+            unregister_netdev(snull_devs[i]);
+            snull_teardown_pool(snull_devs[i]);
+            free_netdev(snull_devs[i]); }
+    }
+    return;
+}
+Cấu trúc net_device 
+Thông tin toàn cục 
+Thông tin phần cứng 
+Thông tin giao diện 
+Các phương thức thao tác thiết bị 
+Các trường tiện ích 
+Thông tin toàn cục 
+char name[IFNAMSIZ];
+Là tên của thiết bị. Nếu tên chứa định dạng %d, hàm register_netdev thay thế nó bằng một số để tạo thành tên duy nhất; số này bắt đầu từ 0.
+unsigned long state;
+Chứa thông tin về trạng thái thiết bị, biểu diễn thông qua các cờ.
+struct net_device *next;
+Con trỏ, trỏ đến thiết bị tiếp theo trong danh sách liên kết toàn cục. Trình điều khiển không thể truy xuất vào trường này.
+int (*init)(struct net_device *dev);
+Con trỏ hàm khởi tạo. Nếu con trỏ này được thiết lập, nó sẽ được gọi bởi register_netdev để hoàn thành việc khởi tạo cấu trúc net_device 
+Thông tin phần cứng 
+unsigned long rmem_end;
+unsigned long rmem_start;
+unsigned long mem_end;
+unsigned long mem_start;
+Thông tin về bộ nhớ thiết bị. Các trường này giữ địa chỉ bắt đầu và kết thúc của vùng nhớ chia sẻ của thiết bị. mem sử dụng cho vùng nhớ truyền dữ liệu và rmem sử dụng cho vùng nhớ nhận dữ liệu. rmem vùng nhớ chỉ được tham chiếu bởi trình điều khiển. end - start là tổng dung lượng bộ nhớ có hiệu lực của thiết bị.
+unsigned long base_addr;
+Địa chỉ vào/ra cơ sở của giao diện mạng.
+unsigned char irq;
+Số hiệu ngắt được gán. Giá trị của dev->irq được in ra bởi ifconfig khi các giao diện mạng được liệt kê.
+unsigned char if_port;
+Cổng đang sử dụng trong thiết bị nhiều cổng.
+unsigned char dma;
+Kênh DMA được cấp phát bởi thiết bị 
+Thông tin giao diện 
+void ltalk_setup(struct net_device *dev);
+Thiết lập các trường cho thiết bị LocalTalk
+void fc_setup(struct net_device *dev);
+Khởi tạo các trường cho thiết bị cáp quang.
+void fddi_setup(struct net_device *dev);
+Cấu hình cho giao diện sử dụng cáp quang (FDDI).
+void hippi_setup(struct net_device *dev);
+Chuẩn bị các trường cho giao diện song song hiệu năng cao (High-Performance Parallel Interface - HIPPI).
+void tr_setup(struct net_device *dev);
+Xử lý cài đặt cho giao diện mạng vòng sử dụng thẻ bài (token ring).
+Các trường thông tin giao diện sau đây thường được gán bằng tay:
+unsigned short hard_header_len;
+Độ dài tiêu đề phần cứng – là số byte trong gói tin được truyền đứng trước phần tiêu đề IP. 
+Thông tin giao diện 
+unsigned mtu;
+Đơn vị vận chuyển cực đại. Giá trị này có thể được thay đổi bằng ifconfig.
+unsigned long tx_queue_len;
+Số frame tối đa trong hàng đợi truyền dữ liệu của thiết bị.
+unsigned short type;
+Kiểu phần cứng của giao diện. Trường này được sử dụng bởi ARP để xác định loại địa chỉ phần cứng mà giao diện mạng hỗ trợ.
+unsigned char addr_len;
+unsigned char broadcast[MAX_ADDR_LEN];
+unsigned char dev_addr[MAX_ADDR_LEN]; 
+Các phương thức thao tác thiết bị 
+int (*open)(struct net_device *dev);
+Sử dụng để mở một giao diện mạng.
+int (*stop)(struct net_device *dev);
+Dừng hoạt động của giao diện mạng.
+int (*hard_start_xmit) (struct sk_buff *skb, struct net_device *dev);
+Khởi tạo việc truyền gói tin.
+int (*hard_header) (struct sk_buff *skb, struct net_device *dev, unsigned short type, void *daddr, void *saddr, unsigned len);
+Sử dụng để xây dựng tiêu đề phần cứng dựa trên các địa chỉ phần cứng đích và nguồn. 
+Mở, đóng kết nối
+Trình điều khiển phải thực hiện nhiều nhiệm vụ giống như trình điều khiển ký tự và khối
+open yêu cầu tài nguyên hệ thống nào nó cần và yêu cầu giao diện xuất hiện; stop tắt giao diện và giải phóng tài nguyên hệ thống
+Tuy nhiên, trình điều khiển mạng cũng phải thực hiện một số bước bổ sung vào thời gian mở
+Đầu tiên, địa chỉ phần cứng (MAC) cần được sao chép từ thiết bị phần cứng sang dev-> dev_addr trước khi giao diện có thể giao tiếp với bên ngoài
+Địa chỉ phần cứng sau đó có thể được sao chép vào thiết bị tại thời điểm mở
+Giao diện phần mềm snull gán nó từ bên trong open; nó chỉ giả mạo số phần cứng bằng chuỗi ASCII có độ dài ETH_ALEN - độ dài của địa chỉ phần cứng Ethernet 
+Mở, đóng kết nối
+Mã nguồn phương thức open cho snull như sau:
+int snull_open(struct net_device *dev)
+{
+    /* request_region(  ), request_irq(  ), ....  (like fops->open) */
+ 
+memcpy(dev->dev_addr, "\0SNUL0", ETH_ALEN);
+    if (dev =  = snull_devs[1])
+        dev->dev_addr[ETH_ALEN-1]++; /* \0SNUL1 */
+    netif_start_queue(dev);
+    return 0;
+}
+
+Mở, đóng kết nối
+Hàm stop thường được gọi là hàm close hoặc release được cài đặt như sau:
+int snull_release(struct net_device *dev)
+{
+    /* release ports, irq and such -- like fops->close */
+ 
+    netif_stop_queue(dev); /* can't transmit any more */
+    return 0;
+}
+Hàm void netif_stop_queue(struct net_device *dev) trái ngược với hàm netif_start_queue. Nó đánh dấu thiết bị là vô hiệu để truyền dữ liệu. Hàm này phải được gọi khi đóng giao diện 
+Quá trình truyền của gói tin mạng
+
+Quá trình truyền của gói tin mạng
+Khi Kernel khởi động, CPU sẽ cấp phát các packet buffers (RX và TX Ring buffers), và xây dựng con trỏ tới Ring buffer
+CPU thông báo cho NIC buffers mới đã được thêm vào để sử dụng.
+DMA (Direct Access Memory) cũng sẽ lấy con trỏ tới buffers.
+Gói tin được truyền tới NIC
+DMA ghi các gói tin tới RX Ring buffer.
+Quá trình truyền của gói tin mạng
+6) NIC thông báo cho driver, và CPU rằng luồng truyền dữ liệu (traffic) đã sẵn sàng để được xử lý thông qua ngắt (Top half)
+7) Sau lần ngắt cứng đầu tiên, Interrupt handler sẽ che ngắt đấy lại, và sử dụng ngắt mềm để thay thế (bottom half - SoftIRQ)
+8) The SoftIRQ gọi tới NAPI subsystem, từ đó sẽ gọi tới hàm polling của NIC Driver. 9) CPU xử lý các gói tin tới
+Quá trình truyền của gói tin mạng
+10) Sau một thời gian SoftIRQs thực hiện, NAPI sẽ quay trở lại về trạng thái sleep, CPU sẽ tiếp tục thực hiện các tác vụ khác. 
+
+Tổng kết: khi khởi tạo NIC, driver sẽ thực hiện những công việc sau :1) Cấp phát hàng đợi Rx & Tx trong bộ nhớ DMA.2) Kích hoạt NAPI3) Đăng ký trình xử lý ngắt.4) Kích hoạt Hardware interrupts
+
+Bộ đệm Socket 
+Sk_buff là cấu trúc cốt lõi của hệ thống con xử lý mạng trong nhân Linux. 
+Chúng ta sẽ không mô tả toàn bộ cấu trúc mà chỉ tập trung vào các trường có thể được sử dụng từ bên trong trình điều khiển. 
+Nếu muốn tìm hiểu thêm, ta có thể xem trong <linux / skbuff.h> - nơi cấu trúc được định nghĩa và các hàm được xây dựng nguyên mẫu 
+Bộ đệm socket 
+Adding protocol headers/trailers down the stack.
+Removing protocol headers/trailers up the stack. 
+Concatenating/separating data. 
+Each protocol should have convenient access to header fields.
+
+Socket_buffer
+
+Gửi tin
+Truyền dẫn đề cập đến hành động gửi một gói qua một liên kết mạng
+Bất cứ khi nào nhân cần truyền gói dữ liệu, nó sẽ gọi phương thức hard_start_transmit của trình điều khiển để đưa dữ liệu vào hàng đợi đi
+Mỗi gói được xử lý bởi nhân sẽ được chứa trong cấu trúc bộ đệm socket (cấu trúc sk_buff – được định nghĩa trong <linux/skbuff.h>)
+Ngay cả khi giao diện không liên quan gì đến socket, mỗi gói mạng cũng thuộc về một socket trong các lớp mạng mức cao hơn; bộ đệm vào/ra của bất kỳ socket nào là danh sách các cấu trúc sk_buff
+Cấu trúc sk_buff tương tự được sử dụng để lưu trữ dữ liệu mạng trong tất cả các hệ thống con cho mạng Linux 
+Gửi tin
+int snull_tx(struct sk_buff *skb, struct net_device *dev)
+{
+    int len;
+    char *data, shortpkt[ETH_ZLEN];
+    struct snull_priv *priv = netdev_priv(dev);
+    data = skb->data;
+    len = skb->len;
+    if (len < ETH_ZLEN) {
+        memset(shortpkt, 0, ETH_ZLEN);
+        memcpy(shortpkt, skb->data, skb->len);
+        len = ETH_ZLEN;
+        data = shortpkt;
+    }
+    dev->trans_start = jiffies; /* save the timestamp */
+ 
+    /* Remember the skb, so we can free it at interrupt time */
+    priv->skb = skb;
+ 
+    /* actual deliver of data is device-specific, and not shown here */
+    snull_hw_tx(data, len, dev);
+ 
+    return 0; /* Our simple device can not fail */
+}
+
+Gửi tin
+Con trỏ đến cấu trúc sk_buff thường sử dụng là skb. Tiếp theo, ta sẽ phân tích con trỏ, cấu trúc này cả mô tả và mã nguồn.
+Bộ đệm socket là một cấu trúc phức tạp và nhân cung cấp một số chức năng để thao tác trên nó. 
+Bộ đệm socket được chuyển đến hard_start_xmit chứa gói vật lý sẽ xuất hiện trên phương tiện, hoàn thiện với các tiêu đề tương ứng với tầng truyền dẫn. 
+Giao diện không cần sửa đổi dữ liệu được truyền. skb->data trỏ đến gói được truyền và skb-> len là độ dài của nó tính theo byte 
+Gửi tin
+Đoạn mã truyền gói tin của snull 
+Nhận tin
+Nhận dữ liệu từ mạng khó hơn truyền dữ liệu, bởi vì sk_buff phải được cấp phát và chuyển cho các lớp mạng bên trên. 
+Có hai chế độ nhận gói có thể được thực hiện bởi trình điều khiển mạng: điều khiển ngắt và thăm dò. Hầu hết các trình điều khiển thực hiện kỹ thuật điều khiển ngắt.
+Việc cài đặt snull tách biệt với chi tiết “phần cứng". 
+hàm snull_rx được gọi từ bộ xử lý "ngắt" snull sau khi phần cứng đã nhận được gói và chứa nó trong bộ nhớ của máy tính. 
+snull_rx nhận được một con trỏ tới dữ liệu và độ dài của gói tin. Nhiệm vụ duy nhất của nó là gửi gói tin và một số thông tin bổ sung cho các lớp mạng phía trên. 
+Mã nguồn xử lý này độc lập với cách thu được con trỏ dữ liệu và độ dài 
+Traditional - New API
+
+Traditional approach
+Mỗi gói tin được gửi tới sẽ yêu cầu ngắt tới CPU và CPU buộc phải xử lý (hardware interrupt)
+Ảnh hưởng tới hiệu năng hệ thống
+Interrupt storms
+Context switching overhead
+Cache thrashing
+Wasted resources
+New API approach
+Interrupt-driven at low traffic: khi lưu lượng tin tới không vượt quá ngưỡng, hệ thống hoạt động ở chế độ ngắt như bình thường
+Polling at high traffic: chuyển sang chế độ NAPI
+Khi gói tin mới tới NIC, NIC sẽ tạo ra hardware interrupt -> disable NIC further interrupts và lập lịch NAPI poll function
+Đồng thời, gọi tới NET_RX_SOFTIRQ (thêm napi_struct vào danh sách softirqs cần được lập lịch)
+Softirqs sẽ triển khai tiếp các NAPI poll function cho tới khi request list đạt budget -> đẩy lên tầng trên 
+
+NAPI implementation
+Struct napi_struct: đóng gói thông tin về network device, bao gồm queues, interrupt context, các hàm xử lý gói tin và quản lý trạng thái
+NAPI_poll_function: mỗi napi instance sẽ triển khai một hàm polling, chịu trách nhiệm lấy và xử lý gói tin từ thiết bị
+Software interrupt context 
+NAPI implemtation
+
+Nhận tin
+void snull_rx(struct net_device *dev, struct snull_packet *pkt)
+{
+    struct sk_buff *skb;
+    struct snull_priv *priv = netdev_priv(dev);
+    /** The packet has been retrieved from the transmission
+     * medium. Build an skb around it, so upper layers can handle it*/
+    skb = dev_alloc_skb(pkt->datalen + 2);
+    if (!skb) {
+        if (printk_ratelimit(  ))
+            printk(KERN_NOTICE "snull rx: low on mem - packet dropped\n");
+        priv->stats.rx_dropped++;
+        goto out;
+    }
+
+Nhận tin
+memcpy(skb_put(skb, pkt->datalen), pkt->data, pkt->datalen);
+ 
+    /* Write metadata, and then pass to the receive level */
+    skb->dev = dev;
+    skb->protocol = eth_type_trans(skb, dev);
+    skb->ip_summed = CHECKSUM_UNNECESSARY; /* don't check it */
+    priv->stats.rx_packets++;
+    priv->stats.rx_bytes += pkt->datalen;
+    netif_rx(skb);
+  out:
+    return;
+}
+
+Nhận tin
+Lớp mạng cần phải có thông tin trước khi nó có thể phân tích ngữ nghĩa của gói. Để kết thúc này, các trường dev và protocol phải được gán trước khi bộ đệm được chuyển lên tầng trên. 
+Đoạn mã hỗ trợ Ethernet xuất một hàm trợ giúp là eth_type_trans; hàm này tìm giá trị phù hợp để đưa vào protocol. Sau đó, chúng ta cần xác định cách thức kiểm tra được thực hiện hoặc đã được thực hiện trên gói (snull không cần thực hiện bất kỳ tổng kiểm tra nào). Các chính sách cho skb-> ip_summed là:
+CHECKSUM_HW	
+Thiết bị đã thực hiện tổng kiểm tra trên phần cứng.
+CHECKSUM_NONE
+Tổng kiểm tra chưa được thực hiện và phải được thực hiện bằng phần mềm.
+CHECKSUM_UNNECESSARY
+Không thực hiện kiểm tra tổng thể 
+Các trường quan trọng trong Socket buffer
+struct net_device *dev;
+Con trỏ đến thiết bị gửi hoặc nhận bộ đệm.
+union { /* ... */ } h;
+union { /* ... */ } nh;
+union { /*... */} mac;
+Các con trỏ, trỏ đến các tiêu đề trong gói tin theo các mức khác nhau. Trong đó, h là tiêu đề tầng giao vận, nh tương ứng với tiêu đề tầng mạng và mac tương ứng với tầng liên kết dữ liệu.
+Nếu trình điều khiển cần truy xuất địa chỉ nguồn và địa chỉ đích của gói tin TCP, có thể sử dụng skb->h.th. 
+unsigned char *head;
+unsigned char *data;
+unsigned char *tail;
+unsigned char *end;
+Các con trỏ được sử dụng để xác định dữ liệu trong gói tin. head trỏ đến địa chỉ bắt đầu của không gian bộ nhớ đã cấp phát, data là địa chỉ bắt đầu của các byte dữ liệu hợp lệ, tail là địa chỉ cuối của byte dữ liệu hợp lệ và end trỏ đến địa chỉ lớn nhất mà tail có thể đạt được. Theo đó, ta có thể tính kích thước bộ đệm là skb->end - skb->head và kích thước dữ liệu sử dụng hiện tại là skb->tail - skb->data. 
+Các hàm quan trọng trong bộ đệm Socket 
+unsigned int len;
+unsigned int data_len;
+len là kích thước đầy đủ của dữ liệu trong gói tin và data_len là độ dài phần dữ liệu của gói tin được lưu trong các đoạn (fragment) riêng biệt. Trường data_len bằng 0 nếu phân rã/hợp nhất không được sử dụng.
+unsigned char ip_summed;
+Chính sách kiểm tra tổng thể cho gói tin.
+unsigned char pkt_type;
+Kiểu gói tin được sử dụng khi chuyển giao. Trường này được thiết lập nó theo các giá trị: PACKET_HOST (gói tin cho host), PACKET_OTHERHOST (gói tin không cho host), PACKET_BROADCAST, or PACKET_MULTICAST. Trình điều khiển Ethernet không sửa đổi pkt_type tường minh mà hàm eth_type_trans sẽ thực hiện.
+shinfo(struct sk_buff *skb);
+unsigned int shinfo(skb)->nr_frags;
+skb_frag_t shinfo(skb)->frags;
+Đây là các trường lưu thông tin chia sẻ của skb. Vì lý do hiệu năng, thông tin chia sẻ skb được lưu trữ trong các cấu trúc khác nhau, xuất hiện ngay sau skb trong bộ nhớ 
+Các hàm quan trọng trong bộ đệm Socket 
+struct sk_buff *alloc_skb(unsigned int len, int priority);
+struct sk_buff *dev_alloc_skb(unsigned int len);
+Cấp phát một bộ đệm. Hàm alloc_skb cấp phát một bộ đệm và khởi tạo cả skb->data, skb->tail và skb->head. Hàm dev_alloc_skb là một shortcut – nó gọi hàm alloc_skb với chính sách GFP_ATOMIC và Đặt trước không gian giữa skb->head và skb->data. Không gian dữ liệu này được sử dụng tối ưu trong tầng mạng và trình điều khiển không nên can thiệp.
+void kfree_skb(struct sk_buff *skb);
+void dev_kfree_skb(struct sk_buff *skb);
+void dev_kfree_skb_irq(struct sk_buff *skb);
+void dev_kfree_skb_any(struct sk_buff *skb);
+Các hàm giải phóng bộ đệm.
+unsigned char *skb_put(struct sk_buff *skb, int len);
+unsigned char *_ _skb_put(struct sk_buff *skb, int len);
+Cập nhật trường tail và len của cấu trúc sk_buff. Các hàm này được sử dụng để thêm dữ liệu từ cuối bộ đệm.
+
+Các hàm quan trọng trong bộ đệm Socket 
+unsigned char *skb_push(struct sk_buff *skb, int len);
+unsigned char *_ _skb_push(struct sk_buff *skb, int len);
+Các hàm sử dụng để giảm skb->data và tăng skb->len. Tương tự như hàm skb_put nhưng dữ liệu được thêm vào từ đầu của gói tin.
+int skb_tailroom(struct sk_buff *skb);
+Trả về tổng dung lượng còn trống để thêm dữ liệu vào bộ đệm.
+int skb_headroom(struct sk_buff *skb);
+Trả về tổng dung lượng còn trống đứng trước vùng dữ liệu.
+void skb_reserve(struct sk_buff *skb, int len);
+Tăng cả data và tail. Hàm này sử dụng để đặt chỗ phần tiêu đề trước khi đưa dữ liệu vào bộ đệm.
+
+Các hàm quan trọng trong bộ đệm Socket 
+unsigned char *skb_pull(struct sk_buff *skb, int len);
+Gỡ bỏ dữ liệu từ phần tiêu đề của gói tin.
+int skb_is_nonlinear(struct sk_buff *skb);
+Trả về true nếu skb bị phân chia thành nhiều mảnh.
+int skb_headlen(struct sk_buff *skb);
+Trả về độ dài của mảnh đầu tiên của skb.
+void *kmap_skb_frag(skb_frag_t *frag);
+void kunmap_skb_frag(void *vaddr);
+Nếu muốn truy cập trực tiếp các mảnh của skb từ nhân, ta sử dụng các hàm này để liên kết và bỏ liên kết đến chúng 
+Tham khảo
+https://myaut.github.io/dtrace-stap-book/kernel/net.html
+Linux packet journey:  https://www.youtube.com/watch?v=6Fl1rsxk4JQ 
+Kernel Network Stack 
+https://dev.to/amrelhusseiny/linux-networking-part-1-kernel-net-stack-180l
+Linux Network device driver internal: https://www.youtube.com/watch?v=aq0TLYXGQCA&list=PLOEpetqiDZSrfM_HYPe9l6RC782Ttul2H
+
+
+Tham khảo
+https://www.cse.iitb.ac.in/~bestin/pdfs/slip.pdf
+
+HỎI - ĐÁP
+
