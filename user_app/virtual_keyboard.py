@@ -20,6 +20,8 @@ import tkinter as tk
 import os
 import sys
 import time
+import traceback
+import errno
 
 # ---------------------------------------------------------------------------
 # Try to import evdev for system-wide keystroke injection
@@ -205,24 +207,92 @@ class VirtualKeyboard:
         """Create a uinput virtual keyboard for injecting into other apps."""
         if not EVDEV_AVAILABLE:
             return
-        try:
-            # Gather all keycodes we will emit
-            all_keys = set()
-            for keycode, _ in CHAR_TO_KEYCODE.values():
-                all_keys.add(keycode)
-            for keycode in SPECIAL_KEYCODES.values():
-                all_keys.add(keycode)
-            all_keys.add(ecodes.KEY_LEFTSHIFT)
 
+        # --- Step 1: Pre-flight checks on /dev/uinput ---
+        uinput_path = "/dev/uinput"
+        if not os.path.exists(uinput_path):
+            print(f"[vkbd_gui] ERROR: {uinput_path} does not exist.")
+            print(f"[vkbd_gui]   The uinput kernel module may not be loaded.")
+            print(f"[vkbd_gui]   Try: sudo modprobe uinput")
+            return
+
+        # Check read/write access
+        if not os.access(uinput_path, os.R_OK | os.W_OK):
+            import stat
+            st = os.stat(uinput_path)
+            mode = stat.filemode(st.st_mode)
+            print(f"[vkbd_gui] ERROR: Cannot read/write {uinput_path}")
+            print(f"[vkbd_gui]   Current permissions: {mode}  uid={st.st_uid} gid={st.st_gid}")
+            print(f"[vkbd_gui]   Running as: uid={os.getuid()} gid={os.getgid()}")
+            print(f"[vkbd_gui]   Fix: sudo chmod 666 {uinput_path}")
+            return
+
+        # --- Step 2: Build and validate key capabilities ---
+        all_keys = set()
+        for char, (keycode, _) in CHAR_TO_KEYCODE.items():
+            # Validate each keycode is a real integer within the valid range
+            if not isinstance(keycode, int) or keycode < 0 or keycode > ecodes.KEY_MAX:
+                print(f"[vkbd_gui] WARNING: Invalid keycode {keycode} for char '{char}', skipping")
+                continue
+            all_keys.add(keycode)
+
+        for name, keycode in SPECIAL_KEYCODES.items():
+            if not isinstance(keycode, int) or keycode < 0 or keycode > ecodes.KEY_MAX:
+                print(f"[vkbd_gui] WARNING: Invalid keycode {keycode} for special key '{name}', skipping")
+                continue
+            all_keys.add(keycode)
+
+        all_keys.add(ecodes.KEY_LEFTSHIFT)
+
+        sorted_keys = sorted(all_keys)
+        print(f"[vkbd_gui] Registering {len(sorted_keys)} key capabilities")
+        print(f"[vkbd_gui]   Key range: {min(sorted_keys)}-{max(sorted_keys)} (KEY_MAX={ecodes.KEY_MAX})")
+
+        # --- Step 3: Create UInput with explicit device identity ---
+        try:
             self.uinput_dev = UInput(
-                events={ecodes.EV_KEY: list(all_keys)},
+                events={ecodes.EV_KEY: sorted_keys},
                 name="vkbd-virtual-keyboard",
+                vendor=0x1,
+                product=0x1,
+                version=1,
             )
-            print("[vkbd_gui] uinput device created: typing will work in other apps")
+            devnode = getattr(self.uinput_dev, 'device', None)
+            devpath = getattr(devnode, 'path', 'unknown') if devnode else 'unknown'
+            print(f"[vkbd_gui] uinput device created successfully")
+            print(f"[vkbd_gui]   Device node: {devpath}")
+            print(f"[vkbd_gui]   Name: vkbd-virtual-keyboard")
+            print(f"[vkbd_gui]   Vendor: 0x0001  Product: 0x0001  Version: 1")
+            print(f"[vkbd_gui]   Typing into other apps is now ACTIVE")
+
+        except OSError as e:
+            self.uinput_dev = None
+            err = e.errno
+            print(f"[vkbd_gui] ERROR: UInput creation failed with OSError")
+            print(f"[vkbd_gui]   Message : {e}")
+            print(f"[vkbd_gui]   errno   : {err} ({errno.errorcode.get(err, 'UNKNOWN')})")
+
+            if err == errno.EACCES:
+                print(f"[vkbd_gui]   Cause: Permission denied on /dev/uinput")
+                print(f"[vkbd_gui]   Fix:   sudo chmod 666 /dev/uinput")
+            elif err == errno.EINVAL:
+                print(f"[vkbd_gui]   Cause: Invalid argument — likely a bad keycode in capabilities")
+                print(f"[vkbd_gui]   The UI_DEV_CREATE ioctl rejected the device configuration")
+                print(f"[vkbd_gui]   Check: kernel version, KEY_MAX, and registered keycodes")
+            elif err == errno.ENODEV or err == errno.ENOENT:
+                print(f"[vkbd_gui]   Cause: uinput device/module not available")
+                print(f"[vkbd_gui]   Fix:   sudo modprobe uinput")
+            else:
+                print(f"[vkbd_gui]   Full traceback:")
+                traceback.print_exc()
+
         except Exception as e:
             self.uinput_dev = None
-            print(f"[vkbd_gui] Warning: Cannot create uinput device: {e}")
-            print(f"[vkbd_gui] Try: sudo chmod 666 /dev/uinput  (or run as root)")
+            print(f"[vkbd_gui] ERROR: Unexpected exception during UInput creation")
+            print(f"[vkbd_gui]   Type: {type(e).__name__}")
+            print(f"[vkbd_gui]   Message: {e}")
+            print(f"[vkbd_gui]   Full traceback:")
+            traceback.print_exc()
 
     def _setup_no_focus(self):
         """Attempt to set override-redirect so the window doesn't steal focus."""
