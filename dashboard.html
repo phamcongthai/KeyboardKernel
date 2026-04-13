@@ -1,0 +1,1029 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Virtual Keyboard Kernel Driver - Execution Flow Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Orbitron:wght@500;700;900&display=swap');
+
+  :root {
+    --cyan: #00f0ff;
+    --magenta: #ff00aa;
+    --green: #00ff88;
+    --yellow: #ffee00;
+    --orange: #ff6a00;
+    --red: #ff2244;
+    --bg-dark: #0a0a0f;
+    --bg-card: #0f1018;
+    --bg-card2: #141420;
+    --border: #1a1a2e;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    font-family: 'JetBrains Mono', monospace;
+    background: var(--bg-dark);
+    color: #c8c8d0;
+    overflow-x: hidden;
+  }
+
+  .font-orbitron { font-family: 'Orbitron', sans-serif; }
+
+  /* Glow effects */
+  .glow-cyan { text-shadow: 0 0 10px var(--cyan), 0 0 30px rgba(0,240,255,0.3); }
+  .glow-green { text-shadow: 0 0 10px var(--green), 0 0 30px rgba(0,255,136,0.3); }
+  .glow-magenta { text-shadow: 0 0 10px var(--magenta), 0 0 30px rgba(255,0,170,0.3); }
+  .glow-yellow { text-shadow: 0 0 10px var(--yellow), 0 0 30px rgba(255,238,0,0.3); }
+
+  .box-glow-cyan { box-shadow: 0 0 15px rgba(0,240,255,0.15), inset 0 0 15px rgba(0,240,255,0.05); }
+  .box-glow-green { box-shadow: 0 0 15px rgba(0,255,136,0.15), inset 0 0 15px rgba(0,255,136,0.05); }
+  .box-glow-magenta { box-shadow: 0 0 15px rgba(255,0,170,0.15), inset 0 0 15px rgba(255,0,170,0.05); }
+  .box-glow-yellow { box-shadow: 0 0 15px rgba(255,238,0,0.15), inset 0 0 15px rgba(255,238,0,0.05); }
+  .box-glow-orange { box-shadow: 0 0 15px rgba(255,106,0,0.15), inset 0 0 15px rgba(255,106,0,0.05); }
+
+  .active-glow-cyan { box-shadow: 0 0 25px rgba(0,240,255,0.4), inset 0 0 20px rgba(0,240,255,0.1), 0 0 60px rgba(0,240,255,0.15); }
+  .active-glow-green { box-shadow: 0 0 25px rgba(0,255,136,0.4), inset 0 0 20px rgba(0,255,136,0.1), 0 0 60px rgba(0,255,136,0.15); }
+  .active-glow-magenta { box-shadow: 0 0 25px rgba(255,0,170,0.4), inset 0 0 20px rgba(255,0,170,0.1), 0 0 60px rgba(255,0,170,0.15); }
+  .active-glow-yellow { box-shadow: 0 0 25px rgba(255,238,0,0.4), inset 0 0 20px rgba(255,238,0,0.1), 0 0 60px rgba(255,238,0,0.15); }
+
+  /* Node cards */
+  .node-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    transition: all 0.4s ease;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .node-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+    opacity: 0;
+    transition: opacity 0.4s;
+  }
+
+  .node-card.active::before { opacity: 1; }
+
+  .node-card.active-cyan::before { background: linear-gradient(90deg, transparent, var(--cyan), transparent); }
+  .node-card.active-green::before { background: linear-gradient(90deg, transparent, var(--green), transparent); }
+  .node-card.active-magenta::before { background: linear-gradient(90deg, transparent, var(--magenta), transparent); }
+  .node-card.active-yellow::before { background: linear-gradient(90deg, transparent, var(--yellow), transparent); }
+
+  /* SVG animation */
+  .flow-path {
+    stroke-dasharray: 8 6;
+    stroke-dashoffset: 0;
+  }
+
+  .flow-path.animated {
+    animation: dashFlow 0.8s linear infinite;
+  }
+
+  @keyframes dashFlow {
+    to { stroke-dashoffset: -28; }
+  }
+
+  /* Data packet */
+  .data-packet {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 50;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+
+  .data-packet.visible { opacity: 1; }
+
+  .data-packet::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    background: inherit;
+    opacity: 0.3;
+    filter: blur(6px);
+  }
+
+  /* Log panel */
+  .log-entry {
+    animation: logSlideIn 0.3s ease-out;
+    border-left: 2px solid transparent;
+    padding-left: 8px;
+  }
+
+  @keyframes logSlideIn {
+    from { opacity: 0; transform: translateX(-10px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  /* Tooltip */
+  .tooltip-container { position: relative; }
+
+  .tooltip-content {
+    visibility: hidden;
+    opacity: 0;
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: #1a1a2e;
+    border: 1px solid var(--cyan);
+    border-radius: 6px;
+    padding: 10px 14px;
+    font-size: 11px;
+    line-height: 1.5;
+    white-space: nowrap;
+    z-index: 100;
+    transition: opacity 0.2s, visibility 0.2s;
+    box-shadow: 0 0 20px rgba(0,240,255,0.2);
+  }
+
+  .tooltip-content::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 6px solid transparent;
+    border-top-color: var(--cyan);
+  }
+
+  .tooltip-container:hover .tooltip-content {
+    visibility: visible;
+    opacity: 1;
+  }
+
+  /* Pulse ring animation */
+  @keyframes pulseRing {
+    0% { transform: scale(1); opacity: 0.6; }
+    100% { transform: scale(2.5); opacity: 0; }
+  }
+
+  .pulse-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    border: 2px solid currentColor;
+    animation: pulseRing 1.5s ease-out infinite;
+    pointer-events: none;
+  }
+
+  /* Scan line effect */
+  .scanline::after {
+    content: '';
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,240,255,0.01) 2px,
+      rgba(0,240,255,0.01) 4px
+    );
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* Key selector */
+  .key-btn {
+    background: var(--bg-card2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 14px;
+    color: #fff;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .key-btn:hover {
+    border-color: var(--cyan);
+    background: rgba(0,240,255,0.05);
+    transform: translateY(-1px);
+  }
+
+  .key-btn.selected {
+    border-color: var(--cyan);
+    background: rgba(0,240,255,0.1);
+    box-shadow: 0 0 15px rgba(0,240,255,0.2);
+  }
+
+  /* Layer separator */
+  .layer-sep {
+    height: 1px;
+    background: linear-gradient(90deg, transparent 5%, var(--border) 20%, var(--border) 80%, transparent 95%);
+    position: relative;
+    margin: 8px 0;
+  }
+
+  .layer-sep-label {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--bg-dark);
+    padding: 2px 16px;
+    font-size: 10px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+  }
+
+  /* Sim button */
+  .sim-btn {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .sim-btn::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(45deg, transparent 30%, rgba(255,255,255,0.1) 50%, transparent 70%);
+    transform: translateX(-100%);
+    transition: transform 0.6s;
+  }
+
+  .sim-btn:hover::before {
+    transform: translateX(100%);
+  }
+
+  /* Branch indicator */
+  .branch-tag {
+    font-size: 9px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font-weight: 700;
+  }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: var(--bg-dark); }
+  ::-webkit-scrollbar-thumb { background: #2a2a3e; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #3a3a4e; }
+
+  /* Grid background */
+  .grid-bg {
+    background-image:
+      linear-gradient(rgba(0,240,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,240,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+</style>
+</head>
+
+<body class="scanline grid-bg min-h-screen">
+
+<!-- Header -->
+<header class="border-b border-[#1a1a2e] px-6 py-4">
+  <div class="max-w-[1400px] mx-auto flex items-center justify-between">
+    <div class="flex items-center gap-4">
+      <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center">
+        <i data-lucide="cpu" class="w-5 h-5 text-white"></i>
+      </div>
+      <div>
+        <h1 class="font-orbitron text-lg font-bold text-white glow-cyan tracking-wider">VKBD EXECUTION FLOW</h1>
+        <p class="text-[10px] text-gray-500 tracking-[3px] uppercase">Virtual Keyboard Kernel Driver &mdash; Interactive Dashboard</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-6 text-xs">
+      <div class="flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-green-400 animate-pulse"></span>
+        <span class="text-gray-400">System Active</span>
+      </div>
+      <div class="text-gray-600">v1.0</div>
+    </div>
+  </div>
+</header>
+
+<main class="max-w-[1400px] mx-auto px-6 py-6">
+
+  <!-- Control Panel -->
+  <div class="mb-6 node-card border-cyan-900/30" style="background: linear-gradient(135deg, #0f1018 0%, #0d1020 100%);">
+    <div class="flex items-center justify-between flex-wrap gap-4">
+      <div class="flex items-center gap-4">
+        <div>
+          <div class="text-[10px] text-gray-500 tracking-[2px] uppercase mb-2">Select Key</div>
+          <div class="flex gap-2 flex-wrap" id="keySelector">
+            <button class="key-btn selected" data-key="A" onclick="selectKey(this)">A</button>
+            <button class="key-btn" data-key="H" onclick="selectKey(this)">H</button>
+            <button class="key-btn" data-key="5" onclick="selectKey(this)">5</button>
+            <button class="key-btn" data-key="Space" onclick="selectKey(this)">Space</button>
+            <button class="key-btn" data-key="Enter" onclick="selectKey(this)">Enter</button>
+          </div>
+        </div>
+        <div class="w-px h-12 bg-[#1a1a2e] mx-2"></div>
+        <div>
+          <div class="text-[10px] text-gray-500 tracking-[2px] uppercase mb-2">Speed</div>
+          <div class="flex gap-2">
+            <button class="key-btn text-xs" onclick="setSpeed(1)" id="speed1">1x</button>
+            <button class="key-btn text-xs selected" onclick="setSpeed(0.6)" id="speed06">Fast</button>
+            <button class="key-btn text-xs" onclick="setSpeed(0.3)" id="speed03">Turbo</button>
+          </div>
+        </div>
+      </div>
+      <button id="simBtn" onclick="simulateKeyPress()"
+        class="sim-btn px-8 py-3 rounded-lg font-orbitron font-bold text-sm tracking-wider
+               bg-gradient-to-r from-cyan-600 to-blue-600 text-white
+               hover:from-cyan-500 hover:to-blue-500
+               disabled:opacity-40 disabled:cursor-not-allowed
+               transition-all duration-300 flex items-center gap-3">
+        <i data-lucide="play" class="w-4 h-4"></i>
+        SIMULATE KEY PRESS
+      </button>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-12 gap-6">
+
+    <!-- Architecture Diagram (Left: 8 cols) -->
+    <div class="col-span-12 lg:col-span-8">
+
+      <!-- USER SPACE LAYER -->
+      <div class="mb-2">
+        <div class="flex items-center gap-2 mb-3">
+          <div class="w-3 h-3 rounded bg-cyan-500"></div>
+          <span class="text-[10px] tracking-[3px] uppercase text-cyan-400 font-bold">User Space</span>
+          <div class="flex-1 h-px bg-gradient-to-r from-cyan-900/50 to-transparent"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <!-- Python GUI -->
+          <div class="node-card box-glow-cyan" id="node-gui">
+            <div class="flex items-center gap-2 mb-3">
+              <div class="w-7 h-7 rounded bg-cyan-900/40 flex items-center justify-center">
+                <i data-lucide="monitor" class="w-4 h-4 text-cyan-400"></i>
+              </div>
+              <div>
+                <div class="text-xs font-bold text-cyan-300">Python GUI</div>
+                <div class="text-[10px] text-gray-500">virtual_keyboard.py</div>
+              </div>
+            </div>
+            <div class="space-y-1.5 text-[11px]">
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420] transition-colors" id="fn-on_key_press">
+                  <span class="text-cyan-500">def</span>
+                  <span class="text-white">_on_key_press(char)</span>
+                </div>
+                <div class="tooltip-content">
+                  <div class="text-cyan-300 font-bold mb-1">_on_key_press()</div>
+                  <div class="text-gray-400">Tkinter button callback. Receives the<br>character from the clicked GUI button.<br>Dispatches to both /dev/vkbd and uinput.</div>
+                </div>
+              </div>
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420] transition-colors" id="fn-send_to_device">
+                  <span class="text-cyan-500">def</span>
+                  <span class="text-white">_send_to_device(char)</span>
+                </div>
+                <div class="tooltip-content">
+                  <div class="text-cyan-300 font-bold mb-1">_send_to_device()</div>
+                  <div class="text-gray-400">Branch A: Opens /dev/vkbd file descriptor<br>and calls os.write(fd, char). This triggers<br>the VFS -> file_operations -> vkbd_write() path.</div>
+                </div>
+              </div>
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420] transition-colors" id="fn-inject_key">
+                  <span class="text-magenta-500 text-pink-400">def</span>
+                  <span class="text-white">_inject_key(keycode)</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--magenta);">
+                  <div class="text-pink-300 font-bold mb-1">_inject_key()</div>
+                  <div class="text-gray-400">Branch B: Uses python-evdev UInput to write<br>EV_KEY events to /dev/uinput. The Linux input<br>subsystem forwards these to focused apps.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Syscall Layer -->
+          <div class="node-card box-glow-cyan" id="node-syscall">
+            <div class="flex items-center gap-2 mb-3">
+              <div class="w-7 h-7 rounded bg-cyan-900/40 flex items-center justify-center">
+                <i data-lucide="arrow-down-to-line" class="w-4 h-4 text-cyan-400"></i>
+              </div>
+              <div>
+                <div class="text-xs font-bold text-cyan-300">System Calls</div>
+                <div class="text-[10px] text-gray-500">libc / POSIX</div>
+              </div>
+            </div>
+            <div class="space-y-1.5 text-[11px]">
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420]" id="fn-os_write">
+                  <span class="text-yellow-400">os</span><span class="text-gray-500">.</span><span class="text-white">write(fd, data)</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--yellow);">
+                  <div class="text-yellow-300 font-bold mb-1">os.write() -> write(2)</div>
+                  <div class="text-gray-400">Python os.write() maps to the POSIX write()<br>syscall. The kernel VFS layer resolves the<br>file descriptor to /dev/vkbd's file_operations.</div>
+                </div>
+              </div>
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420]" id="fn-uinput_write">
+                  <span class="text-pink-400">UInput</span><span class="text-gray-500">.</span><span class="text-white">write(EV_KEY, code, 1)</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--magenta);">
+                  <div class="text-pink-300 font-bold mb-1">UInput.write()</div>
+                  <div class="text-gray-400">python-evdev writes struct input_event to<br>/dev/uinput via ioctl(UI_DEV_CREATE) then<br>write(). The uinput module creates events<br>in the Linux input subsystem event queue.</div>
+                </div>
+              </div>
+              <div class="mt-3 flex gap-2">
+                <span class="branch-tag bg-green-900/40 text-green-400 border border-green-800/50">Branch A: /dev/vkbd</span>
+                <span class="branch-tag bg-pink-900/40 text-pink-400 border border-pink-800/50">Branch B: uinput</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- KERNEL BOUNDARY -->
+      <div class="relative my-4">
+        <div class="layer-sep">
+          <div class="layer-sep-label text-red-400 font-bold glow-magenta" style="font-size:9px;">
+            <i data-lucide="shield" class="w-3 h-3 inline mr-1" style="vertical-align: -2px;"></i>
+            KERNEL BOUNDARY &mdash; SYSCALL INTERFACE
+          </div>
+        </div>
+      </div>
+
+      <!-- DEVICE INTERFACE LAYER -->
+      <div class="mb-2">
+        <div class="flex items-center gap-2 mb-3">
+          <div class="w-3 h-3 rounded bg-yellow-500"></div>
+          <span class="text-[10px] tracking-[3px] uppercase text-yellow-400 font-bold">Device Interface</span>
+          <div class="flex-1 h-px bg-gradient-to-r from-yellow-900/50 to-transparent"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <!-- /dev/vkbd -->
+          <div class="node-card box-glow-yellow" id="node-devvkbd">
+            <div class="flex items-center gap-2 mb-3">
+              <div class="w-7 h-7 rounded bg-yellow-900/40 flex items-center justify-center">
+                <i data-lucide="hard-drive" class="w-4 h-4 text-yellow-400"></i>
+              </div>
+              <div>
+                <div class="text-xs font-bold text-yellow-300">/dev/vkbd</div>
+                <div class="text-[10px] text-gray-500">Character Device Node</div>
+              </div>
+              <span class="branch-tag bg-green-900/40 text-green-400 border border-green-800/50 ml-auto">A</span>
+            </div>
+            <div class="space-y-1.5 text-[11px]">
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420]" id="fn-vfs">
+                  <span class="text-yellow-400">VFS</span>
+                  <span class="text-gray-400">-></span>
+                  <span class="text-white">file_operations</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--yellow);">
+                  <div class="text-yellow-300 font-bold mb-1">struct file_operations</div>
+                  <div class="text-gray-400">Defined in &lt;linux/fs.h&gt;. The VFS uses this struct<br>to dispatch syscalls to driver functions:<br><br>.owner&nbsp;&nbsp; = THIS_MODULE<br>.open&nbsp;&nbsp;&nbsp; = vkbd_open<br>.read&nbsp;&nbsp;&nbsp; = vkbd_read<br>.write&nbsp;&nbsp; = vkbd_write<br>.release = vkbd_release</div>
+                </div>
+              </div>
+              <div class="px-2 py-1 rounded bg-[#141420] text-gray-500 text-[10px]">
+                major: <span class="text-yellow-300">dynamic</span> &nbsp; minor: <span class="text-yellow-300">0</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- /dev/uinput -->
+          <div class="node-card box-glow-magenta" id="node-devuinput">
+            <div class="flex items-center gap-2 mb-3">
+              <div class="w-7 h-7 rounded bg-pink-900/40 flex items-center justify-center">
+                <i data-lucide="keyboard" class="w-4 h-4 text-pink-400"></i>
+              </div>
+              <div>
+                <div class="text-xs font-bold text-pink-300">/dev/uinput</div>
+                <div class="text-[10px] text-gray-500">Linux Input Subsystem</div>
+              </div>
+              <span class="branch-tag bg-pink-900/40 text-pink-400 border border-pink-800/50 ml-auto">B</span>
+            </div>
+            <div class="space-y-1.5 text-[11px]">
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420]" id="fn-ioctl">
+                  <span class="text-pink-400">ioctl</span><span class="text-gray-500">(</span><span class="text-white">UI_DEV_CREATE</span><span class="text-gray-500">)</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--magenta);">
+                  <div class="text-pink-300 font-bold mb-1">ioctl() for uinput</div>
+                  <div class="text-gray-400">UI_SET_EVBIT&nbsp; - register event types (EV_KEY)<br>UI_SET_KEYBIT - register each KEY_XXX code<br>UI_DEV_CREATE - finalize virtual device<br><br>After creation, write() sends input_event<br>structs that become real keyboard events.</div>
+                </div>
+              </div>
+              <div class="px-2 py-1 rounded bg-[#141420] text-gray-500 text-[10px]">
+                type: <span class="text-pink-300">EV_KEY</span> &nbsp; code: <span class="text-pink-300" id="uinput-keycode">KEY_A</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- KERNEL SPACE LAYER -->
+      <div class="relative my-4">
+        <div class="layer-sep">
+          <div class="layer-sep-label text-gray-500" style="font-size:9px;">DRIVER LAYER</div>
+        </div>
+      </div>
+
+      <div class="mb-2">
+        <div class="flex items-center gap-2 mb-3">
+          <div class="w-3 h-3 rounded bg-green-500"></div>
+          <span class="text-[10px] tracking-[3px] uppercase text-green-400 font-bold">Kernel Space</span>
+          <div class="flex-1 h-px bg-gradient-to-r from-green-900/50 to-transparent"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <!-- vkbd.ko -->
+          <div class="node-card box-glow-green" id="node-vkbd">
+            <div class="flex items-center gap-2 mb-3">
+              <div class="w-7 h-7 rounded bg-green-900/40 flex items-center justify-center">
+                <i data-lucide="box" class="w-4 h-4 text-green-400"></i>
+              </div>
+              <div>
+                <div class="text-xs font-bold text-green-300">vkbd.ko</div>
+                <div class="text-[10px] text-gray-500">Kernel Module</div>
+              </div>
+              <span class="branch-tag bg-green-900/40 text-green-400 border border-green-800/50 ml-auto">A</span>
+            </div>
+            <div class="space-y-1.5 text-[11px]">
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420]" id="fn-vkbd_write">
+                  <span class="text-green-400">ssize_t</span>
+                  <span class="text-white">vkbd_write()</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--green);">
+                  <div class="text-green-300 font-bold mb-1">vkbd_write()</div>
+                  <div class="text-gray-400">Called by VFS when user-space writes to /dev/vkbd.<br>Uses copy_from_user() to safely transfer data<br>from user buffer to kernel_buffer[1024].<br>Logs received data via printk(KERN_INFO).</div>
+                </div>
+              </div>
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420]" id="fn-copy_from_user">
+                  <span class="text-green-400">unsigned long</span>
+                  <span class="text-white">copy_from_user()</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--green);">
+                  <div class="text-green-300 font-bold mb-1">copy_from_user()</div>
+                  <div class="text-gray-400">Safely copies data from user-space pointer to<br>kernel-space buffer. Handles page faults and<br>validates the user pointer. Returns 0 on success,<br>or number of bytes NOT copied on failure.<br><br>NEVER use direct pointer dereference in kernel!</div>
+                </div>
+              </div>
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420]" id="fn-printk">
+                  <span class="text-green-400">void</span>
+                  <span class="text-white">printk(KERN_INFO, ...)</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--green);">
+                  <div class="text-green-300 font-bold mb-1">printk()</div>
+                  <div class="text-gray-400">Kernel logging function. Writes to the kernel<br>ring buffer, viewable via dmesg. Log levels:<br>KERN_ERR, KERN_WARNING, KERN_INFO, KERN_DEBUG.<br><br>Output: "[vkbd] Received N bytes from user: ..."</div>
+                </div>
+              </div>
+              <div class="px-2 py-1 rounded bg-[#141420] text-gray-500 text-[10px]">
+                buffer: <span class="text-green-300">kernel_buffer[1024]</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Linux Input Core -->
+          <div class="node-card box-glow-magenta" id="node-inputcore">
+            <div class="flex items-center gap-2 mb-3">
+              <div class="w-7 h-7 rounded bg-pink-900/40 flex items-center justify-center">
+                <i data-lucide="layers" class="w-4 h-4 text-pink-400"></i>
+              </div>
+              <div>
+                <div class="text-xs font-bold text-pink-300">Linux Input Core</div>
+                <div class="text-[10px] text-gray-500">input subsystem</div>
+              </div>
+              <span class="branch-tag bg-pink-900/40 text-pink-400 border border-pink-800/50 ml-auto">B</span>
+            </div>
+            <div class="space-y-1.5 text-[11px]">
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420]" id="fn-input_event">
+                  <span class="text-pink-400">struct</span>
+                  <span class="text-white">input_event</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--magenta);">
+                  <div class="text-pink-300 font-bold mb-1">struct input_event</div>
+                  <div class="text-gray-400">Defined in &lt;linux/input.h&gt;:<br><br>struct input_event {<br>&nbsp;&nbsp;struct timeval time;<br>&nbsp;&nbsp;__u16 type;&nbsp;&nbsp; // EV_KEY<br>&nbsp;&nbsp;__u16 code;&nbsp;&nbsp; // KEY_A, etc<br>&nbsp;&nbsp;__s32 value;&nbsp; // 1=down, 0=up<br>};<br><br>Queued by uinput, consumed by X11/Wayland.</div>
+                </div>
+              </div>
+              <div class="tooltip-container">
+                <div class="flex items-center gap-2 px-2 py-1 rounded bg-[#141420]" id="fn-evdev_handler">
+                  <span class="text-pink-400">void</span>
+                  <span class="text-white">input_handle_event()</span>
+                </div>
+                <div class="tooltip-content" style="border-color: var(--magenta);">
+                  <div class="text-pink-300 font-bold mb-1">input_handle_event()</div>
+                  <div class="text-gray-400">Kernel input core dispatches the event to all<br>registered handlers (evdev, kbd, etc.).<br>The evdev handler writes to /dev/input/eventN<br>which X11/Wayland reads to deliver to the<br>focused application (Firefox, Terminal, etc.).</div>
+                </div>
+              </div>
+              <div class="px-2 py-1 rounded bg-[#141420] text-gray-500 text-[10px]">
+                output: <span class="text-pink-300">/dev/input/eventN</span> -> <span class="text-pink-300">Firefox</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- OUTPUT LAYER -->
+      <div class="relative my-4">
+        <div class="layer-sep">
+          <div class="layer-sep-label text-gray-500" style="font-size:9px;">OUTPUT</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-4">
+        <!-- dmesg -->
+        <div class="node-card box-glow-green" id="node-dmesg">
+          <div class="flex items-center gap-2">
+            <div class="w-7 h-7 rounded bg-green-900/40 flex items-center justify-center">
+              <i data-lucide="terminal" class="w-4 h-4 text-green-400"></i>
+            </div>
+            <div>
+              <div class="text-xs font-bold text-green-300">dmesg / Kernel Log</div>
+              <div class="text-[10px] text-gray-500">printk ring buffer</div>
+            </div>
+            <span class="branch-tag bg-green-900/40 text-green-400 border border-green-800/50 ml-auto">A</span>
+          </div>
+          <div class="mt-2 px-2 py-1 rounded bg-[#0a0a0f] text-[10px] font-mono" id="dmesg-output">
+            <span class="text-gray-600">[waiting for simulation...]</span>
+          </div>
+        </div>
+
+        <!-- App Output -->
+        <div class="node-card box-glow-magenta" id="node-appoutput">
+          <div class="flex items-center gap-2">
+            <div class="w-7 h-7 rounded bg-pink-900/40 flex items-center justify-center">
+              <i data-lucide="globe" class="w-4 h-4 text-pink-400"></i>
+            </div>
+            <div>
+              <div class="text-xs font-bold text-pink-300">Firefox / Target App</div>
+              <div class="text-[10px] text-gray-500">Receives keystroke via evdev</div>
+            </div>
+            <span class="branch-tag bg-pink-900/40 text-pink-400 border border-pink-800/50 ml-auto">B</span>
+          </div>
+          <div class="mt-2 px-2 py-1 rounded bg-[#0a0a0f] text-[10px] font-mono" id="app-output">
+            <span class="text-gray-600">[waiting for simulation...]</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Execution Log (Right: 4 cols) -->
+    <div class="col-span-12 lg:col-span-4">
+      <div class="node-card box-glow-cyan sticky top-6" style="max-height: calc(100vh - 120px); display:flex; flex-direction:column;">
+        <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center gap-2">
+            <i data-lucide="scroll-text" class="w-4 h-4 text-cyan-400"></i>
+            <span class="text-xs font-bold text-cyan-300 tracking-wider uppercase">Execution Log</span>
+          </div>
+          <button onclick="clearLog()" class="text-[10px] text-gray-500 hover:text-gray-300 px-2 py-1 rounded hover:bg-[#1a1a2e] transition-colors">
+            Clear
+          </button>
+        </div>
+        <div id="logPanel" class="flex-1 overflow-y-auto space-y-1 text-[11px] pr-1" style="min-height:400px;">
+          <div class="log-entry text-gray-500 py-1">System initialized. Ready for simulation.</div>
+        </div>
+
+        <!-- Legend -->
+        <div class="mt-4 pt-3 border-t border-[#1a1a2e]">
+          <div class="text-[9px] text-gray-500 tracking-[2px] uppercase mb-2">Flow Legend</div>
+          <div class="grid grid-cols-2 gap-1 text-[10px]">
+            <div class="flex items-center gap-2">
+              <div class="w-2 h-2 rounded-full bg-cyan-400"></div>
+              <span class="text-gray-400">User Space</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="w-2 h-2 rounded-full bg-yellow-400"></div>
+              <span class="text-gray-400">Device Interface</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="w-2 h-2 rounded-full bg-green-400"></div>
+              <span class="text-gray-400">Branch A: vkbd</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="w-2 h-2 rounded-full bg-pink-400"></div>
+              <span class="text-gray-400">Branch B: uinput</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Dual-Branch Explanation -->
+  <div class="mt-8 grid grid-cols-2 gap-4">
+    <div class="node-card box-glow-green">
+      <div class="flex items-center gap-2 mb-3">
+        <span class="branch-tag bg-green-900/40 text-green-400 border border-green-800/50">Branch A</span>
+        <span class="text-xs font-bold text-green-300">Custom Character Device Path</span>
+      </div>
+      <div class="text-[11px] text-gray-400 leading-relaxed">
+        <span class="text-white">Purpose:</span> Captures keystrokes in a kernel buffer for logging and read-back verification.<br><br>
+        <span class="text-green-400">Flow:</span>
+        <code class="text-green-300">_on_key_press()</code> ->
+        <code class="text-green-300">os.write(fd)</code> ->
+        <code class="text-green-300">write(2) syscall</code> ->
+        <code class="text-green-300">VFS</code> ->
+        <code class="text-green-300">vkbd_write()</code> ->
+        <code class="text-green-300">copy_from_user()</code> ->
+        <code class="text-green-300">kernel_buffer[1024]</code><br><br>
+        <span class="text-white">Verification:</span> <code class="text-green-300">dmesg</code> shows printk logs. User-space can <code class="text-green-300">read()</code> back the buffer via <code class="text-green-300">vkbd_read()</code> + <code class="text-green-300">copy_to_user()</code>.
+      </div>
+    </div>
+    <div class="node-card box-glow-magenta">
+      <div class="flex items-center gap-2 mb-3">
+        <span class="branch-tag bg-pink-900/40 text-pink-400 border border-pink-800/50">Branch B</span>
+        <span class="text-xs font-bold text-pink-300">System Input Event Path</span>
+      </div>
+      <div class="text-[11px] text-gray-400 leading-relaxed">
+        <span class="text-white">Purpose:</span> Injects keystrokes into the Linux input subsystem so they appear in any focused application (Firefox, Terminal, etc.).<br><br>
+        <span class="text-pink-400">Flow:</span>
+        <code class="text-pink-300">_inject_key()</code> ->
+        <code class="text-pink-300">UInput.write(EV_KEY)</code> ->
+        <code class="text-pink-300">ioctl + write(2)</code> ->
+        <code class="text-pink-300">/dev/uinput</code> ->
+        <code class="text-pink-300">input_handle_event()</code> ->
+        <code class="text-pink-300">/dev/input/eventN</code> ->
+        <code class="text-pink-300">X11/Wayland</code> ->
+        <code class="text-pink-300">Firefox</code><br><br>
+        <span class="text-white">Result:</span> The character physically appears in the focused text field of the target application.
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<footer class="border-t border-[#1a1a2e] mt-8 py-4 text-center text-[10px] text-gray-600 tracking-wider">
+  KeyboardKernal Project &mdash; Linux Kernel Driver + Virtual Keyboard &mdash; Interactive Execution Flow Dashboard
+</footer>
+
+<script>
+// ============================================================
+// State
+// ============================================================
+let selectedKey = 'A';
+let animSpeed = 0.6;
+let isRunning = false;
+
+const KEY_MAP = {
+  'A':     { char: 'a', charUpper: 'A', keycode: 'KEY_A',     ascii: '0x61' },
+  'H':     { char: 'h', charUpper: 'H', keycode: 'KEY_H',     ascii: '0x68' },
+  '5':     { char: '5', charUpper: '5', keycode: 'KEY_5',     ascii: '0x35' },
+  'Space': { char: ' ', charUpper: ' ', keycode: 'KEY_SPACE', ascii: '0x20', display: 'SPACE' },
+  'Enter': { char: '\\n', charUpper: '\\n', keycode: 'KEY_ENTER', ascii: '0x0a', display: 'ENTER' },
+};
+
+// ============================================================
+// UI helpers
+// ============================================================
+function selectKey(btn) {
+  document.querySelectorAll('#keySelector .key-btn').forEach(b => b.classList.remove('selected'));
+  btn.classList.add('selected');
+  selectedKey = btn.dataset.key;
+}
+
+function setSpeed(s) {
+  animSpeed = s;
+  document.querySelectorAll('[id^="speed"]').forEach(b => b.classList.remove('selected'));
+  if (s === 1) document.getElementById('speed1').classList.add('selected');
+  else if (s === 0.6) document.getElementById('speed06').classList.add('selected');
+  else document.getElementById('speed03').classList.add('selected');
+}
+
+function clearLog() {
+  document.getElementById('logPanel').innerHTML = '';
+  document.getElementById('dmesg-output').innerHTML = '<span class="text-gray-600">[cleared]</span>';
+  document.getElementById('app-output').innerHTML = '<span class="text-gray-600">[cleared]</span>';
+}
+
+// ============================================================
+// Logging
+// ============================================================
+let logCounter = 0;
+function addLog(text, color = 'gray-400', icon = '') {
+  const panel = document.getElementById('logPanel');
+  const entry = document.createElement('div');
+  logCounter++;
+  const ts = new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  let borderColor = 'transparent';
+  if (color.includes('cyan')) borderColor = '#00f0ff';
+  else if (color.includes('green')) borderColor = '#00ff88';
+  else if (color.includes('pink')) borderColor = '#ff00aa';
+  else if (color.includes('yellow')) borderColor = '#ffee00';
+  else if (color.includes('red')) borderColor = '#ff2244';
+
+  entry.className = `log-entry py-1 text-${color}`;
+  entry.style.borderLeftColor = borderColor;
+  entry.innerHTML = `<span class="text-gray-600 mr-1">${ts}</span> ${icon} ${text}`;
+  panel.appendChild(entry);
+  panel.scrollTop = panel.scrollHeight;
+}
+
+// ============================================================
+// Node activation
+// ============================================================
+function activateNode(id, glowClass) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.add('active', glowClass);
+}
+
+function deactivateNode(id, glowClass) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.classList.remove('active', glowClass);
+}
+
+function highlightFn(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.style.background = 'rgba(0,240,255,0.12)';
+  el.style.borderLeft = '2px solid #00f0ff';
+}
+
+function highlightFnColor(id, color) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.style.background = color === 'green' ? 'rgba(0,255,136,0.12)' :
+                         color === 'pink' ? 'rgba(255,0,170,0.12)' :
+                         color === 'yellow' ? 'rgba(255,238,0,0.12)' :
+                         'rgba(0,240,255,0.12)';
+  el.style.borderLeft = `2px solid ${
+    color === 'green' ? '#00ff88' :
+    color === 'pink' ? '#ff00aa' :
+    color === 'yellow' ? '#ffee00' :
+    '#00f0ff'}`;
+}
+
+function resetAllHighlights() {
+  document.querySelectorAll('[id^="fn-"]').forEach(el => {
+    el.style.background = '';
+    el.style.borderLeft = '';
+  });
+  ['node-gui','node-syscall','node-devvkbd','node-devuinput','node-vkbd','node-inputcore','node-dmesg','node-appoutput'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.className = el.className.replace(/active[-\w]*/g, '').replace(/\s+/g, ' ').trim();
+  });
+}
+
+// ============================================================
+// Animation helpers
+// ============================================================
+function delay(ms) {
+  return new Promise(r => setTimeout(r, ms * animSpeed));
+}
+
+// ============================================================
+// Main simulation
+// ============================================================
+async function simulateKeyPress() {
+  if (isRunning) return;
+  isRunning = true;
+
+  const btn = document.getElementById('simBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i> SIMULATING...';
+  lucide.createIcons();
+
+  resetAllHighlights();
+
+  const k = KEY_MAP[selectedKey];
+  const displayChar = k.display || k.charUpper;
+  const keycode = k.keycode;
+
+  // Update uinput keycode display
+  document.getElementById('uinput-keycode').textContent = keycode;
+
+  addLog(`--- Simulation Start: key="${displayChar}" ---`, 'cyan-300', '<i data-lucide="zap" class="w-3 h-3 inline" style="vertical-align:-2px;"></i>');
+  await delay(300);
+
+  // ======== STEP 1: GUI Click ========
+  addLog('User clicks button on Tkinter GUI', 'cyan-300');
+  activateNode('node-gui', 'active-cyan');
+  highlightFn('fn-on_key_press');
+  await delay(600);
+  addLog(`_on_key_press(char='${k.char}') invoked`, 'cyan-400');
+  await delay(500);
+
+  // ======== STEP 2: Branch A - send_to_device ========
+  addLog('Branch A: Sending to /dev/vkbd...', 'green-400', '<span class="text-green-600">[A]</span>');
+  highlightFnColor('fn-send_to_device', 'green');
+  await delay(500);
+  addLog(`_send_to_device('${k.char}') -> os.write(fd, b'${k.char}')`, 'green-400');
+  await delay(400);
+
+  // ======== STEP 3: Branch B - inject_key (parallel start) ========
+  addLog('Branch B: Injecting via uinput...', 'pink-400', '<span class="text-pink-600">[B]</span>');
+  highlightFnColor('fn-inject_key', 'pink');
+  await delay(400);
+  addLog(`_inject_key(${keycode}) -> UInput.write(EV_KEY, ${keycode}, 1)`, 'pink-400');
+  await delay(400);
+
+  // ======== STEP 4: Syscall layer ========
+  activateNode('node-syscall', 'active-cyan');
+  highlightFnColor('fn-os_write', 'yellow');
+  addLog('write(2) syscall -> enters kernel via syscall table', 'yellow-300');
+  await delay(500);
+  highlightFnColor('fn-uinput_write', 'pink');
+  addLog('UInput.write() -> write(2) + ioctl to /dev/uinput', 'pink-300');
+  await delay(500);
+
+  // ======== STEP 5: Cross kernel boundary ========
+  addLog('--- Crossing Kernel Boundary (syscall gate) ---', 'red-400', '<i data-lucide="shield" class="w-3 h-3 inline" style="vertical-align:-2px;"></i>');
+  await delay(600);
+
+  // ======== STEP 6A: /dev/vkbd ========
+  activateNode('node-devvkbd', 'active-yellow');
+  highlightFnColor('fn-vfs', 'yellow');
+  addLog('[A] VFS resolves fd -> struct file -> file_operations', 'yellow-300');
+  await delay(500);
+  addLog('[A] VFS dispatches to vkbd_fops.write = vkbd_write()', 'yellow-300');
+  await delay(400);
+
+  // ======== STEP 6B: /dev/uinput ========
+  activateNode('node-devuinput', 'active-magenta');
+  highlightFnColor('fn-ioctl', 'pink');
+  addLog(`[B] uinput receives input_event { type=EV_KEY, code=${keycode}, value=1 }`, 'pink-300');
+  await delay(500);
+
+  // ======== STEP 7A: vkbd.ko processing ========
+  activateNode('node-vkbd', 'active-green');
+  highlightFnColor('fn-vkbd_write', 'green');
+  addLog('[A] vkbd_write() called with user buffer', 'green-300');
+  await delay(400);
+
+  highlightFnColor('fn-copy_from_user', 'green');
+  addLog(`[A] copy_from_user(kernel_buffer + offset, user_buf, 1)`, 'green-300');
+  await delay(400);
+  addLog(`[A] 1 byte copied safely: '${k.char}' (${k.ascii})`, 'green-400');
+  await delay(300);
+
+  highlightFnColor('fn-printk', 'green');
+  addLog(`[A] printk(KERN_INFO "[vkbd] Received 1 bytes from user: ${k.char}")`, 'green-300');
+  await delay(400);
+
+  // ======== STEP 7B: Input core processing ========
+  activateNode('node-inputcore', 'active-magenta');
+  highlightFnColor('fn-input_event', 'pink');
+  addLog(`[B] input_handle_event() processes ${keycode}`, 'pink-300');
+  await delay(400);
+  highlightFnColor('fn-evdev_handler', 'pink');
+  addLog('[B] evdev handler queues event to /dev/input/eventN', 'pink-300');
+  await delay(400);
+  addLog('[B] X11/Wayland reads event -> delivers to focused window', 'pink-300');
+  await delay(300);
+
+  // KEY UP events
+  addLog(`[B] UInput.write(EV_KEY, ${keycode}, 0) -> key release`, 'pink-400');
+  await delay(300);
+
+  // ======== STEP 8: Output ========
+  activateNode('node-dmesg', 'active-green');
+  const dmesgEl = document.getElementById('dmesg-output');
+  dmesgEl.innerHTML = `<span class="text-green-400">[xxxx.xxx] [vkbd] Device opened</span><br>` +
+                      `<span class="text-green-300">[xxxx.xxx] [vkbd] Received 1 bytes from user: ${k.char}</span><br>` +
+                      `<span class="text-green-400">[xxxx.xxx] [vkbd] Device closed</span>`;
+  addLog('[A] dmesg output updated with printk log', 'green-400');
+  await delay(400);
+
+  activateNode('node-appoutput', 'active-magenta');
+  const appEl = document.getElementById('app-output');
+  const prevText = appEl.textContent.startsWith('[') ? '' : appEl.textContent;
+  const newChar = k.display ? (k.display === 'SPACE' ? ' ' : '') : k.char;
+  appEl.innerHTML = `<span class="text-pink-300">${prevText}${newChar}</span><span class="animate-pulse text-pink-500">|</span>`;
+  addLog(`[B] Firefox receives keystroke: '${displayChar}'`, 'pink-400');
+  await delay(400);
+
+  // Done
+  addLog(`--- Simulation Complete ---`, 'cyan-300', '<i data-lucide="check-circle" class="w-3 h-3 inline" style="vertical-align:-2px;"></i>');
+  addLog(`Key '${displayChar}' delivered via both branches successfully`, 'gray-400');
+
+  await delay(800);
+
+  // Re-enable button
+  btn.disabled = false;
+  btn.innerHTML = '<i data-lucide="play" class="w-4 h-4"></i> SIMULATE KEY PRESS';
+  lucide.createIcons();
+  isRunning = false;
+}
+
+// ============================================================
+// Init Lucide icons
+// ============================================================
+document.addEventListener('DOMContentLoaded', () => {
+  lucide.createIcons();
+});
+</script>
+
+</body>
+</html>
