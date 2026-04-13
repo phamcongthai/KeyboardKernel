@@ -25,7 +25,7 @@ Run these inside your **Linux VM** (Ubuntu 20.04+ recommended):
 
 ```bash
 sudo apt update
-sudo apt install build-essential linux-headers-$(uname -r) gcc make
+sudo apt install build-essential linux-headers-$(uname -r) gcc make python3 python3-tk python3-evdev
 ```
 
 ---
@@ -194,54 +194,90 @@ sudo rmmod vkbd
 
 ---
 
-## GUI Virtual Keyboard
+## GUI Virtual Keyboard (Full Layout + System Input)
 
-A full QWERTY GUI keyboard built with Python + Tkinter.
+A full-size GUI virtual keyboard that can **type into any Linux application** (Firefox, Terminal, LibreOffice, etc.) using the Linux `uinput` subsystem.
+
+### Features
+
+- Full QWERTY layout: letters, numbers, symbols, F1-F12, arrow keys
+- Dual-label keys showing normal/shifted characters (e.g., `! / 1`)
+- Shift and Caps Lock with visual toggle feedback
+- Modifier keys: Ctrl, Alt, Tab, Backspace, Delete, Esc
+- Navigation keys: arrows, Home, End, PgUp, PgDn, Ins, Del
+- **Types into other apps** via Linux `uinput` (appears as a real keyboard)
+- Sends every keystroke to `/dev/vkbd` (kernel driver) simultaneously
+- Always-on-top window so you can click buttons while another app has focus
 
 ### Prerequisites
 
 ```bash
-sudo apt install python3 python3-tk
+sudo apt install python3 python3-tk python3-evdev
 ```
 
 ### Run
 
 ```bash
-# Ensure module is loaded and device is accessible
+# 1. Load kernel module and set permissions
 sudo insmod kernel_driver/vkbd.ko
 sudo chmod 666 /dev/vkbd
 
-# Launch the GUI keyboard
+# 2. Allow uinput access (needed to type into other apps)
+sudo chmod 666 /dev/uinput
+
+# 3. Launch the GUI keyboard
 python3 user_app/virtual_keyboard.py
 ```
 
 ### GUI Layout
 
 ```
-+----------------------------------------------------+
-| Typed Output:                                      |
-| [  display area showing typed characters         ] |
-+----------------------------------------------------+
-| [1] [2] [3] [4] [5] [6] [7] [8] [9] [0]          |
-| [Q] [W] [E] [R] [T] [Y] [U] [I] [O] [P]          |
-|  [A] [S] [D] [F] [G] [H] [J] [K] [L]              |
-|   [Z] [X] [C] [V] [B] [N] [M]                      |
-|        [     Space     ] [ Enter ]                  |
-+----------------------------------------------------+
-| Device: /dev/vkbd [CONNECTED]           Ready      |
-+----------------------------------------------------+
++--------------------------------------------------------------------------+
+| Typed Output:                                                            |
+| [  display area showing typed characters                               ] |
++--------------------------------------------------------------------------+
+| [Esc]     [F1][F2][F3][F4][F5][F6][F7][F8][F9][F10][F11][F12]           |
+| [~ `][1!][2@][3#][4$][5%][6^][7&][8*][9(][0)][-_][=+][Backspace]        |
+| [Tab ][Q][W][E][R][T][Y][U][I][O][P][[{][]}][\|]                        |
+| [Caps  ][A][S][D][F][G][H][J][K][L][;:]['"][  Enter  ]                  |
+| [ Shift  ][Z][X][C][V][B][N][M][,<][.>][/?][ Shift  ]                   |
+| [Ctrl][Alt][          Space              ][Alt][Ctrl]  [<][^v][>]        |
++--------------------------------------------------------------------------+
+| /dev/vkbd [OK]   uinput [OK]                              Ready         |
++--------------------------------------------------------------------------+
 ```
+
+### How to Type into Firefox (Example)
+
+1. Run the virtual keyboard (see above)
+2. Open Firefox in your Linux VM
+3. Click on the Firefox address bar or search box
+4. Click buttons on the virtual keyboard GUI
+5. Characters appear in Firefox as if typed on a real keyboard
 
 ### Example: Click "H" then "I"
 
-**GUI text display shows:** `HI`
+**GUI text display shows:** `hi`
+
+**Firefox/other app receives:** `hi` (typed into the focused input field)
 
 **dmesg output:**
 ```
 [xxxx.xxx] [vkbd] Device opened
-[xxxx.xxx] [vkbd] Received 1 bytes from user: H
-[xxxx.xxx] [vkbd] Received 1 bytes from user: I
+[xxxx.xxx] [vkbd] Received 1 bytes from user: h
+[xxxx.xxx] [vkbd] Received 1 bytes from user: i
 ```
+
+### Status Bar
+
+The bottom status bar shows connection status for both outputs:
+
+| Status | Meaning |
+|--------|---------|
+| `/dev/vkbd [OK]` | Kernel driver connected, keystrokes logged in dmesg |
+| `/dev/vkbd [N/A]` | Module not loaded, run `sudo insmod vkbd.ko` |
+| `uinput [OK]` | System input active, typing works in other apps |
+| `uinput [N/A]` | Cannot inject keys, run `sudo chmod 666 /dev/uinput` |
 
 ---
 
@@ -271,3 +307,6 @@ dmesg | tail -5
 | `No such file or directory` for `/dev/vkbd` | Module not loaded; run `sudo insmod vkbd.ko` |
 | Build fails with missing headers | Run `sudo apt install linux-headers-$(uname -r)` |
 | `Device or resource busy` | Another process has the device open; close it first |
+| `uinput [N/A]` in status bar | Run `sudo chmod 666 /dev/uinput` or run the app with `sudo` |
+| `python-evdev not installed` | Run `sudo apt install python3-evdev` or `pip3 install evdev` |
+| Keyboard doesn't type into Firefox | Ensure `uinput [OK]` shows in status bar; click Firefox first, then click keys |
