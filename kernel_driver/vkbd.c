@@ -1,12 +1,28 @@
 /*
- * vkbd.c - Virtual Keyboard Character Device Driver
+ * vkbd.c - Virtual Keyboard Driver (Linux Input Subsystem edition)
  *
- * This kernel module implements a character device that receives
- * keystroke data from a user-space virtual keyboard application,
- * stores it in a kernel buffer, and allows reading it back.
+ * This kernel module exposes /dev/vkbd as a character device that accepts
+ * a stream of packed struct vkbd_event records from user-space. Each event
+ * is translated into a real Linux input event via input_report_key() +
+ * input_sync(), so the keystroke is delivered to the evdev layer exactly
+ * as if it came from a physical keyboard.
  *
- * Based on Linux character device driver model:
- *   Application -> Device File (/dev/vkbd) -> Driver -> Kernel Buffer
+ * Pipeline:
+ *   user-space writer  ->  /dev/vkbd  ->  vkbd_write()
+ *                                             |
+ *                                             v
+ *                                      input_report_key()
+ *                                      input_sync()
+ *                                             |
+ *                                             v
+ *                                   /dev/input/eventN (evdev)
+ *                                             |
+ *                                             v
+ *                                    X11 / Wayland / console
+ *
+ * The driver also keeps a small ring of recent events so user-space can
+ * read() them back for diagnostics, but the authoritative delivery path
+ * is now the kernel input subsystem — no uinput involvement required.
  */
 
 #include <linux/module.h>
@@ -16,156 +32,151 @@
 #include <linux/device.h>
 #include <linux/uaccess.h>
 #include <linux/mutex.h>
+#include <linux/input.h>
+#include <linux/kfifo.h>
+#include <linux/slab.h>
 
-#define DEVICE_NAME "vkbd"
-#define CLASS_NAME  "vkbd_class"
-#define BUFFER_SIZE 1024
+#include "vkbd.h"
+
+#define CLASS_NAME       "vkbd_class"
+#define TRACE_FIFO_SIZE  256  /* number of recent events kept for read() */
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("KeyboardKernal Project");
-MODULE_DESCRIPTION("Virtual Keyboard Character Device Driver");
-MODULE_VERSION("1.0");
+MODULE_DESCRIPTION("Virtual Keyboard via Linux Input Subsystem");
+MODULE_VERSION("2.0");
 
-/* Device data */
-static dev_t dev_num;              /* Major and minor number */
-static struct cdev vkbd_cdev;      /* Character device structure */
-static struct class *vkbd_class;   /* Device class */
-static struct device *vkbd_device; /* Device */
+/* --- Character device state ---------------------------------------------- */
+static dev_t              dev_num;
+static struct cdev        vkbd_cdev;
+static struct class      *vkbd_class;
+static struct device     *vkbd_device;
 
-/* Buffer for storing keystrokes */
-static char kernel_buffer[BUFFER_SIZE];
-static int buffer_len = 0;
+/* --- Input subsystem device ---------------------------------------------- */
+static struct input_dev  *vkbd_input_dev;
 
-/* Mutex for buffer access */
-static DEFINE_MUTEX(vkbd_mutex);
+/* --- Trace ring of recent events (for read-back diagnostics) ------------- */
+static DECLARE_KFIFO(vkbd_trace, struct vkbd_event, TRACE_FIFO_SIZE);
+static DEFINE_MUTEX(vkbd_lock);
 
-/* Track if device is open */
-static int device_open_count = 0;
+/* --------------------------------------------------------------------------
+ * File operations
+ * -------------------------------------------------------------------------- */
 
-/*
- * vkbd_open - Called when user-space opens /dev/vkbd
- */
 static int vkbd_open(struct inode *inode, struct file *filp)
 {
-    mutex_lock(&vkbd_mutex);
-    if (device_open_count > 0) {
-        mutex_unlock(&vkbd_mutex);
-        printk(KERN_WARNING "[vkbd] Device already open, rejecting\n");
-        return -EBUSY;
-    }
-    device_open_count++;
-    mutex_unlock(&vkbd_mutex);
-
-    printk(KERN_INFO "[vkbd] Device opened\n");
+    pr_info("[vkbd] /dev/vkbd opened (pid=%d)\n", current->pid);
     return 0;
 }
 
-/*
- * vkbd_release - Called when user-space closes /dev/vkbd
- */
 static int vkbd_release(struct inode *inode, struct file *filp)
 {
-    mutex_lock(&vkbd_mutex);
-    device_open_count--;
-    mutex_unlock(&vkbd_mutex);
-
-    printk(KERN_INFO "[vkbd] Device closed\n");
+    pr_info("[vkbd] /dev/vkbd closed (pid=%d)\n", current->pid);
     return 0;
 }
 
 /*
- * vkbd_read - Read stored keystrokes from kernel buffer to user-space
+ * vkbd_read - Drain recently-seen events for diagnostics.
  *
- * Uses copy_to_user() for safe kernel-to-user data transfer.
- * After reading, the buffer is cleared.
+ * Returns packed struct vkbd_event records, up to `count / VKBD_EVENT_SIZE`
+ * of them. Returns 0 (EOF) when the trace ring is empty.
  */
 static ssize_t vkbd_read(struct file *filp, char __user *user_buf,
-                          size_t count, loff_t *offset)
+                         size_t count, loff_t *offset)
 {
-    int bytes_to_read;
-    int ret;
+    struct vkbd_event ev;
+    size_t records_wanted;
+    size_t emitted = 0;
 
-    mutex_lock(&vkbd_mutex);
+    if (count < VKBD_EVENT_SIZE)
+        return -EINVAL;
 
-    if (buffer_len == 0) {
-        mutex_unlock(&vkbd_mutex);
-        printk(KERN_INFO "[vkbd] Buffer empty, nothing to read\n");
-        return 0;
+    records_wanted = count / VKBD_EVENT_SIZE;
+
+    if (mutex_lock_interruptible(&vkbd_lock))
+        return -ERESTARTSYS;
+
+    while (emitted < records_wanted && kfifo_get(&vkbd_trace, &ev)) {
+        if (copy_to_user(user_buf + emitted * VKBD_EVENT_SIZE,
+                         &ev, VKBD_EVENT_SIZE)) {
+            mutex_unlock(&vkbd_lock);
+            pr_err("[vkbd] copy_to_user failed\n");
+            return -EFAULT;
+        }
+        emitted++;
     }
 
-    /* Read at most what's available */
-    bytes_to_read = (count < buffer_len) ? count : buffer_len;
+    mutex_unlock(&vkbd_lock);
 
-    /* Safe copy from kernel space to user space */
-    ret = copy_to_user(user_buf, kernel_buffer, bytes_to_read);
-    if (ret != 0) {
-        mutex_unlock(&vkbd_mutex);
-        printk(KERN_ERR "[vkbd] Failed to copy %d bytes to user\n", ret);
-        return -EFAULT;
-    }
+    if (emitted)
+        pr_debug("[vkbd] read: drained %zu event(s)\n", emitted);
 
-    printk(KERN_INFO "[vkbd] Sent %d bytes to user\n", bytes_to_read);
-
-    /* Clear buffer after read */
-    buffer_len = 0;
-    memset(kernel_buffer, 0, BUFFER_SIZE);
-
-    mutex_unlock(&vkbd_mutex);
-    return bytes_to_read;
+    return emitted * VKBD_EVENT_SIZE;
 }
 
 /*
- * vkbd_write - Receive keystrokes from user-space into kernel buffer
+ * vkbd_write - Receive a stream of packed vkbd_event records and inject
+ * each one into the Linux input subsystem.
  *
- * Uses copy_from_user() for safe user-to-kernel data transfer.
- * Appends data to the buffer up to BUFFER_SIZE.
+ * Partial records at the tail of `user_buf` are rejected with -EINVAL —
+ * callers must write whole events. This keeps the protocol unambiguous.
  */
 static ssize_t vkbd_write(struct file *filp, const char __user *user_buf,
-                           size_t count, loff_t *offset)
+                          size_t count, loff_t *offset)
 {
-    int space_available;
-    int bytes_to_write;
-    int ret;
+    struct vkbd_event ev;
+    size_t records, i;
 
-    mutex_lock(&vkbd_mutex);
+    if (count == 0)
+        return 0;
 
-    space_available = BUFFER_SIZE - buffer_len;
-    if (space_available == 0) {
-        mutex_unlock(&vkbd_mutex);
-        printk(KERN_WARNING "[vkbd] Buffer full, cannot write\n");
-        return -ENOSPC;
+    if (count % VKBD_EVENT_SIZE != 0) {
+        pr_warn("[vkbd] write: count=%zu is not a multiple of %zu\n",
+                count, VKBD_EVENT_SIZE);
+        return -EINVAL;
     }
 
-    bytes_to_write = (count < space_available) ? count : space_available;
+    records = count / VKBD_EVENT_SIZE;
 
-    /* Safe copy from user space to kernel space */
-    ret = copy_from_user(kernel_buffer + buffer_len, user_buf, bytes_to_write);
-    if (ret != 0) {
-        mutex_unlock(&vkbd_mutex);
-        printk(KERN_ERR "[vkbd] Failed to copy %d bytes from user\n", ret);
-        return -EFAULT;
+    for (i = 0; i < records; i++) {
+        if (copy_from_user(&ev, user_buf + i * VKBD_EVENT_SIZE,
+                           VKBD_EVENT_SIZE)) {
+            pr_err("[vkbd] copy_from_user failed at record %zu\n", i);
+            return -EFAULT;
+        }
+
+        if (ev.keycode == 0 || ev.keycode >= KEY_MAX) {
+            pr_warn("[vkbd] rejecting out-of-range keycode %u\n",
+                    ev.keycode);
+            return -EINVAL;
+        }
+        if (ev.value > VKBD_VALUE_AUTOREPEAT) {
+            pr_warn("[vkbd] rejecting invalid value %u (keycode=%u)\n",
+                    ev.value, ev.keycode);
+            return -EINVAL;
+        }
+
+        /* Deliver the event to the kernel input subsystem. */
+        input_report_key(vkbd_input_dev, ev.keycode, ev.value);
+        input_sync(vkbd_input_dev);
+
+        pr_debug("[vkbd] injected keycode=%u value=%u\n",
+                 ev.keycode, ev.value);
+
+        /* Best-effort trace for diagnostic read-back; drop oldest on full. */
+        mutex_lock(&vkbd_lock);
+        if (kfifo_is_full(&vkbd_trace)) {
+            struct vkbd_event drop;
+            kfifo_get(&vkbd_trace, &drop);
+        }
+        kfifo_put(&vkbd_trace, ev);
+        mutex_unlock(&vkbd_lock);
     }
 
-    buffer_len += bytes_to_write;
-
-    /* Log received data (truncate display if too long) */
-    if (bytes_to_write < 64) {
-        printk(KERN_INFO "[vkbd] Received %d bytes from user: %.*s\n",
-               bytes_to_write, bytes_to_write, kernel_buffer + buffer_len - bytes_to_write);
-    } else {
-        printk(KERN_INFO "[vkbd] Received %d bytes from user\n", bytes_to_write);
-    }
-
-    mutex_unlock(&vkbd_mutex);
-    return bytes_to_write;
+    return records * VKBD_EVENT_SIZE;
 }
 
-/*
- * file_operations structure - connects VFS to our driver functions
- * As described in knowledge.txt: this is how the character driver
- * establishes its connection with the kernel.
- */
-static struct file_operations vkbd_fops = {
+static const struct file_operations vkbd_fops = {
     .owner   = THIS_MODULE,
     .open    = vkbd_open,
     .read    = vkbd_read,
@@ -173,83 +184,126 @@ static struct file_operations vkbd_fops = {
     .release = vkbd_release,
 };
 
-/*
- * vkbd_init - Module initialization (called on insmod)
- *
- * Registration follows the 2-step process from knowledge.txt:
- * Step 1: Allocate device number, init cdev with file_operations
- * Step 2: Add cdev to kernel (cdev_add), create device class and node
- */
+/* --------------------------------------------------------------------------
+ * Input device setup
+ * -------------------------------------------------------------------------- */
+
+static int vkbd_input_register(void)
+{
+    int i, ret;
+
+    vkbd_input_dev = input_allocate_device();
+    if (!vkbd_input_dev) {
+        pr_err("[vkbd] input_allocate_device failed\n");
+        return -ENOMEM;
+    }
+
+    vkbd_input_dev->name       = VKBD_INPUT_NAME;
+    vkbd_input_dev->phys       = "vkbd/input0";
+    vkbd_input_dev->id.bustype = BUS_VIRTUAL;
+    vkbd_input_dev->id.vendor  = 0x0001;
+    vkbd_input_dev->id.product = 0x0001;
+    vkbd_input_dev->id.version = 0x0002;
+
+    /* Advertise EV_KEY and EV_REP so autorepeat works. */
+    __set_bit(EV_KEY, vkbd_input_dev->evbit);
+    __set_bit(EV_REP, vkbd_input_dev->evbit);
+
+    /* Declare every standard keyboard keycode as supported. */
+    for (i = 1; i < KEY_MAX; i++)
+        __set_bit(i, vkbd_input_dev->keybit);
+
+    ret = input_register_device(vkbd_input_dev);
+    if (ret) {
+        pr_err("[vkbd] input_register_device failed: %d\n", ret);
+        input_free_device(vkbd_input_dev);
+        vkbd_input_dev = NULL;
+        return ret;
+    }
+
+    pr_info("[vkbd] registered input device \"%s\"\n", VKBD_INPUT_NAME);
+    return 0;
+}
+
+static void vkbd_input_unregister(void)
+{
+    if (vkbd_input_dev) {
+        input_unregister_device(vkbd_input_dev);
+        vkbd_input_dev = NULL;
+        pr_info("[vkbd] input device unregistered\n");
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Module lifecycle
+ * -------------------------------------------------------------------------- */
+
 static int __init vkbd_init(void)
 {
     int ret;
 
-    printk(KERN_INFO "[vkbd] Initializing virtual keyboard driver\n");
+    pr_info("[vkbd] loading virtual keyboard subsystem driver\n");
 
-    /* Step 1: Allocate major/minor number dynamically */
-    ret = alloc_chrdev_region(&dev_num, 0, 1, DEVICE_NAME);
+    INIT_KFIFO(vkbd_trace);
+
+    ret = alloc_chrdev_region(&dev_num, 0, 1, VKBD_DEVICE_NAME);
     if (ret < 0) {
-        printk(KERN_ERR "[vkbd] Failed to allocate device number\n");
+        pr_err("[vkbd] alloc_chrdev_region failed: %d\n", ret);
         return ret;
     }
-    printk(KERN_INFO "[vkbd] Registered with major number %d\n", MAJOR(dev_num));
+    pr_info("[vkbd] major=%d minor=%d\n", MAJOR(dev_num), MINOR(dev_num));
 
-    /* Step 1b: Initialize cdev with our file_operations */
     cdev_init(&vkbd_cdev, &vkbd_fops);
     vkbd_cdev.owner = THIS_MODULE;
 
-    /* Step 2: Add cdev to the kernel */
     ret = cdev_add(&vkbd_cdev, dev_num, 1);
     if (ret < 0) {
-        printk(KERN_ERR "[vkbd] Failed to add cdev\n");
-        unregister_chrdev_region(dev_num, 1);
-        return ret;
+        pr_err("[vkbd] cdev_add failed: %d\n", ret);
+        goto err_chrdev;
     }
 
-    /* Create device class (for auto /dev node creation) */
     vkbd_class = class_create(CLASS_NAME);
     if (IS_ERR(vkbd_class)) {
-        printk(KERN_ERR "[vkbd] Failed to create device class\n");
-        cdev_del(&vkbd_cdev);
-        unregister_chrdev_region(dev_num, 1);
-        return PTR_ERR(vkbd_class);
+        ret = PTR_ERR(vkbd_class);
+        pr_err("[vkbd] class_create failed: %d\n", ret);
+        goto err_cdev;
     }
-    printk(KERN_INFO "[vkbd] Device class created\n");
 
-    /* Create device node at /dev/vkbd */
-    vkbd_device = device_create(vkbd_class, NULL, dev_num, NULL, DEVICE_NAME);
+    vkbd_device = device_create(vkbd_class, NULL, dev_num, NULL,
+                                VKBD_DEVICE_NAME);
     if (IS_ERR(vkbd_device)) {
-        printk(KERN_ERR "[vkbd] Failed to create device node\n");
-        class_destroy(vkbd_class);
-        cdev_del(&vkbd_cdev);
-        unregister_chrdev_region(dev_num, 1);
-        return PTR_ERR(vkbd_device);
+        ret = PTR_ERR(vkbd_device);
+        pr_err("[vkbd] device_create failed: %d\n", ret);
+        goto err_class;
     }
-    printk(KERN_INFO "[vkbd] Device node created at /dev/%s\n", DEVICE_NAME);
+    pr_info("[vkbd] /dev/%s created\n", VKBD_DEVICE_NAME);
 
-    /* Initialize buffer */
-    memset(kernel_buffer, 0, BUFFER_SIZE);
-    buffer_len = 0;
+    ret = vkbd_input_register();
+    if (ret)
+        goto err_device;
 
-    printk(KERN_INFO "[vkbd] Driver loaded successfully\n");
+    pr_info("[vkbd] driver loaded successfully\n");
     return 0;
+
+err_device:
+    device_destroy(vkbd_class, dev_num);
+err_class:
+    class_destroy(vkbd_class);
+err_cdev:
+    cdev_del(&vkbd_cdev);
+err_chrdev:
+    unregister_chrdev_region(dev_num, 1);
+    return ret;
 }
 
-/*
- * vkbd_exit - Module cleanup (called on rmmod)
- *
- * Reverse order of initialization: destroy device, class, cdev, region
- */
 static void __exit vkbd_exit(void)
 {
+    vkbd_input_unregister();
     device_destroy(vkbd_class, dev_num);
-    printk(KERN_INFO "[vkbd] Device node destroyed\n");
-
     class_destroy(vkbd_class);
     cdev_del(&vkbd_cdev);
     unregister_chrdev_region(dev_num, 1);
-
-    printk(KERN_INFO "[vkbd] Driver unloaded successfully\n");
+    pr_info("[vkbd] driver unloaded\n");
 }
 
 module_init(vkbd_init);
