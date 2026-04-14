@@ -185,6 +185,10 @@ class VirtualKeyboard:
         self._open_device()
         self._open_uinput()
 
+        self._drag_offset_x = 0
+        self._drag_offset_y = 0
+
+        self._build_drag_bar()
         self._build_display()
         self._build_keyboard()
         self._build_status_bar()
@@ -429,6 +433,34 @@ class VirtualKeyboard:
             self.caps_button.configure(
                 bg=ACTIVE_SHIFT_BG if self.caps_active else SPECIAL_BG
             )
+
+    # ------------------------------------------------------------------
+    # Window dragging
+    # ------------------------------------------------------------------
+    def _start_drag(self, event):
+        self._drag_offset_x = event.x_root - self.root.winfo_x()
+        self._drag_offset_y = event.y_root - self.root.winfo_y()
+
+    def _on_drag(self, event):
+        new_x = event.x_root - self._drag_offset_x
+        new_y = event.y_root - self._drag_offset_y
+        self.root.geometry(f"+{new_x}+{new_y}")
+
+    def _build_drag_bar(self):
+        """Draggable title bar — click and drag to move the keyboard."""
+        bar = tk.Frame(self.root, bg="#1a1a1a", height=24, cursor="fleur")
+        bar.pack(fill=tk.X, side=tk.TOP)
+
+        label = tk.Label(
+            bar, text="\u2630  Virtual Keyboard  (drag to move)",
+            font=("Consolas", 9, "bold"),
+            bg="#1a1a1a", fg="#888888", cursor="fleur",
+        )
+        label.pack(side=tk.LEFT, padx=8, pady=2)
+
+        for widget in (bar, label):
+            widget.bind("<Button-1>", self._start_drag)
+            widget.bind("<B1-Motion>", self._on_drag)
 
     # ------------------------------------------------------------------
     # GUI building
